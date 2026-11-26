@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PulseLife</string>
+    <string name="title_activity_main">PulseLife</string>
+    <string name="package_name">com.pulselife.app</string>
+    <string name="custom_url_scheme">com.pulselife.app</string>
+</resources>

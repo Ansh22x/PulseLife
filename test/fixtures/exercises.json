@@ -1,0 +1,110 @@
+[
+  {
+    "id": "20000000-0000-0000-0000-000000000001",
+    "name": "Barbell Bench Press",
+    "muscle_group": "chest",
+    "equipment": "barbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000002",
+    "name": "Incline Dumbbell Press",
+    "muscle_group": "chest",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000003",
+    "name": "Barbell Back Squat",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000004",
+    "name": "Romanian Deadlift",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000005",
+    "name": "Conventional Deadlift",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000006",
+    "name": "Barbell Bent-Over Row",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000007",
+    "name": "Pull-Up",
+    "muscle_group": "back",
+    "equipment": "bodyweight",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000008",
+    "name": "Overhead Press (OHP)",
+    "muscle_group": "shoulders",
+    "equipment": "barbell",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000009",
+    "name": "Dumbbell Lateral Raise",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "isolation",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000010",
+    "name": "Barbell Bicep Curl",
+    "muscle_group": "arms",
+    "equipment": "barbell",
+    "pattern": "isolation",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000011",
+    "name": "Tricep Rope Pushdown",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "isolation",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000012",
+    "name": "Cable Woodchopper / Crunch",
+    "muscle_group": "core",
+    "equipment": "cable",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false
+  }
+]

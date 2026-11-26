@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>PulseLife Mobile</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #0B0F19;
+      color: #FFFFFF;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+      text-align: center;
+    }
+    .card {
+      background: rgba(30, 41, 59, 0.7);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 24px;
+      padding: 32px 24px;
+      max-width: 380px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      box-shadow: 0 20px 40px -15px rgba(0,0,0,0.5);
+    }
+    .logo {
+      width: 80px;
+      height: 80px;
+      border-radius: 20px;
+      box-shadow: 0 8px 20px rgba(99, 102, 241, 0.35);
+      margin-bottom: 16px;
+      object-fit: cover;
+    }
+    .title {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+    }
+    .badge {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      padding: 3px 10px;
+      border-radius: 9999px;
+      background: rgba(99, 102, 241, 0.15);
+      color: #818CF8;
+      border: 1px solid rgba(99, 102, 241, 0.3);
+    }
+    .status {
+      font-size: 13px;
+      color: #94A3B8;
+      margin-top: 20px;
+      min-height: 20px;
+    }
+    .loader {
+      margin-top: 20px;
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(255, 255, 255, 0.1);
+      border-radius: 50%;
+      border-top-color: #6366F1;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .input-group {
+      margin-top: 20px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid #334155;
+      background: #0F172A;
+      color: #F8FAFC;
+      font-size: 14px;
+      text-align: center;
+      outline: none;
+    }
+    input:focus {
+      border-color: #6366F1;
+    }
+    .btn {
+      width: 100%;
+      padding: 12px;
+      border-radius: 12px;
+      background: #6366F1;
+      color: white;
+      font-weight: 700;
+      font-size: 14px;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .btn:hover {
+      background: #4F46E5;
+    }
+    .btn-secondary {
+      background: transparent;
+      border: 1px solid #334155;
+      color: #94A3B8;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img src="app-icon.jpg" alt="PulseLife" class="logo" />
+    <div class="title">PulseLife</div>
+    <div class="badge">Mobile Shell Active</div>
+    
+    <div id="loader" class="loader"></div>
+    <div id="status" class="status">Connecting to PulseLife server...</div>
+
+    <div id="config-panel" class="input-group" style="display: none;">
+      <input type="text" id="server-url" placeholder="http://10.0.2.2:3000" />
+      <button class="btn" onclick="saveAndConnect()">Connect Server</button>
+      <button class="btn btn-secondary" onclick="useDefault()">Use Default (Localhost)</button>
+    </div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const loaderEl = document.getElementById('loader');
+    const configPanel = document.getElementById('config-panel');
+    const urlInput = document.getElementById('server-url');
+
+    const defaultUrls = [
+      localStorage.getItem('pulselife_server_url'),
+      'http://10.0.2.2:3000', // Android Emulator to Host
+      'http://localhost:3000'  // iOS Simulator or web
+    ].filter(Boolean);
+
+    urlInput.value = defaultUrls[0] || 'http://localhost:3000';
+
+    async function checkServer(url) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2000);
+        const res = await fetch(`${url}/api/auth/me`, { credentials: 'omit', signal: controller.signal });
+        clearTimeout(timeoutId);
+        return res.status < 500;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function tryConnect() {
+      for (const url of defaultUrls) {
+        statusEl.textContent = `Probing ${url}...`;
+        const reachable = await checkServer(url);
+        if (reachable) {
+          statusEl.textContent = `Connected! Launching PulseLife...`;
+          localStorage.setItem('pulselife_server_url', url);
+          window.location.href = url;
+          return;
+        }
+      }
+      
+      loaderEl.style.display = 'none';
+      statusEl.textContent = 'Could not auto-connect to dev server. Enter your server IP below:';
+      configPanel.style.display = 'flex';
+    }
+
+    function saveAndConnect() {
+      let url = urlInput.value.trim();
+      if (!url.startsWith('http')) {
+        url = 'http://' + url;
+      }
+      localStorage.setItem('pulselife_server_url', url);
+      window.location.href = url;
+    }
+
+    function useDefault() {
+      window.location.href = 'http://localhost:3000';
+    }
+
+    setTimeout(tryConnect, 800);
+  </script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+{
+  "name": "PulseLife — Fitness & Nutrition",
+  "short_name": "PulseLife",
+  "description": "Deterministic Macro Tracker, Strength Training Logger, and Weight Trend Engine",
+  "start_url": "/",
+  "id": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F8F9FE",
+  "theme_color": "#4F46E5",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["health", "fitness", "lifestyle"],
+  "shortcuts": [
+    {
+      "name": "Log Workout",
+      "url": "/?tab=workout",
+      "description": "Quick start gym training session"
+    },
+    {
+      "name": "Log Meal",
+      "url": "/?tab=nutrition",
+      "description": "Log food intake or snap a meal photo"
+    },
+    {
+      "name": "Log Weight",
+      "url": "/?tab=progress",
+      "description": "Record daily scale weigh-in"
+    }
+  ]
+}
