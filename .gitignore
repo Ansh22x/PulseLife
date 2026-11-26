@@ -4,11 +4,14 @@ node_modules/
 
 # Next.js & build outputs
 .next/
+**/.next/
 out/
 build/
 dist/
 tsconfig.tsbuildinfo
+**/tsconfig.tsbuildinfo
 next-env.d.ts
+**/next-env.d.ts
 
 # Environment files
 .env
