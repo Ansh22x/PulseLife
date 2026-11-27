@@ -19,7 +19,6 @@ import { CalorieDonut } from '../../components/CalorieDonut';
 import { formatReadableDate, getTodayDateStr, shiftDateStr } from '../../lib/date';
 import {
   addTodoLocal,
-  flushSyncQueue,
   getPendingSyncCount,
   getTodosLocal,
   getWaterSummaryLocal,
@@ -28,10 +27,11 @@ import {
   logWaterLocal,
   toggleTodoLocal,
 } from '../../lib/sqlite';
-import { supabase } from '../../lib/supabase';
+import { useProfile } from '../../lib/profile-context';
 
 export default function TodayScreen() {
   const router = useRouter();
+  const { profile } = useProfile();
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateStr());
   const [newTodoInput, setNewTodoInput] = useState('');
 
@@ -40,18 +40,25 @@ export default function TodayScreen() {
   const [todos, setTodos] = useState<LocalTodosSummary>(() => getTodosLocal(selectedDate));
   const [pendingSync, setPendingSync] = useState<number>(() => getPendingSyncCount());
 
-  // Deterministic baseline targets from @pulselife/domain (synced with Profile & Meals in Supabase)
-  const defaultBmr = mifflinStJeor(81.2, 178, 28, 'male');
-  const defaultTdee = tdee(defaultBmr, 1.55);
-  const defaultTargetKcal = targetKcal(defaultTdee, 'lose', defaultBmr, 'male');
-  const defaultMacros = macroSplit(defaultTargetKcal, 81.2, 'lose');
+  // Deterministic targets from @pulselife/domain using local profile
+  const wKg = profile?.weightKg ?? 78;
+  const hCm = profile?.heightCm ?? 175;
+  const ageVal = profile?.age ?? 26;
+  const sexVal = profile?.sex ?? 'male';
+  const goalVal = profile?.goal ?? 'lose';
+  const activityVal = profile?.activityFactor ?? 1.55;
 
-  const [consumedKcal, setConsumedKcal] = useState(0);
-  const [proteinG, setProteinG] = useState(0);
-  const [carbG, setCarbG] = useState(0);
-  const [fatG, setFatG] = useState(0);
-  const [latestWeightKg, setLatestWeightKg] = useState(81.2);
-  const [emaWeightKg, setEmaWeightKg] = useState(81.5);
+  const defaultBmr = mifflinStJeor(wKg, hCm, ageVal, sexVal);
+  const defaultTdee = tdee(defaultBmr, activityVal);
+  const defaultTargetKcal = targetKcal(defaultTdee, goalVal, defaultBmr, sexVal);
+  const defaultMacros = macroSplit(defaultTargetKcal, wKg, goalVal);
+
+  const [consumedKcal] = useState(0);
+  const [proteinG] = useState(0);
+  const [carbG] = useState(0);
+  const [fatG] = useState(0);
+  const latestWeightKg = wKg;
+  const emaWeightKg = wKg;
 
   // Re-read local SQLite synchronously whenever selectedDate changes
   useEffect(() => {
@@ -60,76 +67,11 @@ export default function TodayScreen() {
     setPendingSync(getPendingSyncCount());
   }, [selectedDate]);
 
-  // Background Supabase sync (does not block initial SQLite render)
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const { data: userData } = await supabase.auth.getUser();
-      const userId = userData.user?.id;
-      if (!userId || !active) return;
-
-      await flushSyncQueue(supabase, userId);
-      if (active) setPendingSync(getPendingSyncCount());
-
-      // Fetch meal items for selectedDate
-      const startIso = `${selectedDate}T00:00:00.000Z`;
-      const endIso = `${selectedDate}T23:59:59.999Z`;
-      const { data: mealRows } = await supabase
-        .from('meal_items')
-        .select('kcal, protein_g, carb_g, fat_g')
-        .eq('user_id', userId)
-        .gte('logged_at', startIso)
-        .lte('logged_at', endIso);
-
-      if (active && mealRows) {
-        let k = 0;
-        let p = 0;
-        let c = 0;
-        let f = 0;
-        mealRows.forEach((m: any) => {
-          k += Number(m.kcal || 0);
-          p += Number(m.protein_g || 0);
-          c += Number(m.carb_g || 0);
-          f += Number(m.fat_g || 0);
-        });
-        setConsumedKcal(Math.round(k));
-        setProteinG(Math.round(p * 10) / 10);
-        setCarbG(Math.round(c * 10) / 10);
-        setFatG(Math.round(f * 10) / 10);
-      }
-
-      const { data: wtRows } = await supabase
-        .from('weight_entries')
-        .select('kg')
-        .eq('user_id', userId)
-        .order('logged_at', { ascending: false })
-        .limit(1);
-
-      if (active && wtRows && wtRows[0]?.kg) {
-        setLatestWeightKg(Number(wtRows[0].kg));
-        setEmaWeightKg(Number(wtRows[0].kg));
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [selectedDate]);
-
-  const syncInBackground = async () => {
-    const { data } = await supabase.auth.getUser();
-    if (data.user?.id) {
-      await flushSyncQueue(supabase, data.user.id);
-      setPendingSync(getPendingSyncCount());
-    }
-  };
-
   const handleLogWater = (ml: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const updated = logWaterLocal(selectedDate, ml);
     setWater(updated);
     setPendingSync(getPendingSyncCount());
-    void syncInBackground();
   };
 
   const handleToggleTodo = (id: string, currentChecked: boolean) => {
@@ -137,7 +79,6 @@ export default function TodayScreen() {
     const updated = toggleTodoLocal(id, !currentChecked, selectedDate);
     setTodos(updated);
     setPendingSync(getPendingSyncCount());
-    void syncInBackground();
   };
 
   const handleAddTodo = () => {
@@ -148,7 +89,6 @@ export default function TodayScreen() {
     setTodos(updated);
     setNewTodoInput('');
     setPendingSync(getPendingSyncCount());
-    void syncInBackground();
   };
 
   const calPct = Math.min(100, Math.round((consumedKcal / defaultTargetKcal) * 100));

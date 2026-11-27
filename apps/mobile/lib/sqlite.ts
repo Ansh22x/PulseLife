@@ -1,5 +1,19 @@
 import * as SQLite from 'expo-sqlite';
 import { SupabaseClient } from '@supabase/supabase-js';
+import { Goal, Sex } from '@pulselife/domain';
+
+export interface LocalProfile {
+  id: string;
+  name: string;
+  weightKg: number;
+  heightCm: number;
+  age: number;
+  sex: Sex;
+  goal: Goal;
+  activityFactor: number;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface LocalWaterSummary {
   totalMl: number;
@@ -30,6 +44,18 @@ export function ensureSqliteSchema() {
   if (initialized) return;
   db.execSync(`
     PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS local_profile (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      weight_kg REAL NOT NULL,
+      height_cm REAL NOT NULL,
+      age INTEGER NOT NULL,
+      sex TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      activity_factor REAL NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS local_water_entries (
       id TEXT PRIMARY KEY NOT NULL,
       date_str TEXT NOT NULL,
@@ -58,6 +84,72 @@ export function ensureSqliteSchema() {
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function getLocalProfile(): LocalProfile | null {
+  ensureSqliteSchema();
+  const row = db.getFirstSync<{
+    id: string;
+    name: string;
+    weight_kg: number;
+    height_cm: number;
+    age: number;
+    sex: string;
+    goal: string;
+    activity_factor: number;
+    created_at: string;
+    updated_at: string;
+  }>(`SELECT * FROM local_profile WHERE id = 'local_user' LIMIT 1`);
+
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    weightKg: Number(row.weight_kg),
+    heightCm: Number(row.height_cm),
+    age: Number(row.age),
+    sex: (row.sex === 'female' ? 'female' : 'male') as Sex,
+    goal: (row.goal === 'maintain' || row.goal === 'gain' ? row.goal : 'lose') as Goal,
+    activityFactor: Number(row.activity_factor),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function saveLocalProfile(input: {
+  name: string;
+  weightKg: number;
+  heightCm: number;
+  age: number;
+  sex: Sex;
+  goal: Goal;
+  activityFactor: number;
+}): LocalProfile {
+  ensureSqliteSchema();
+  const now = new Date().toISOString();
+  const existing = getLocalProfile();
+  const createdAt = existing?.createdAt ?? now;
+  db.runSync(
+    `INSERT OR REPLACE INTO local_profile (id, name, weight_kg, height_cm, age, sex, goal, activity_factor, created_at, updated_at)
+     VALUES ('local_user', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      input.name.trim(),
+      input.weightKg,
+      input.heightCm,
+      input.age,
+      input.sex,
+      input.goal,
+      input.activityFactor,
+      createdAt,
+      now,
+    ]
+  );
+  return getLocalProfile()!;
+}
+
+export function clearLocalProfile() {
+  ensureSqliteSchema();
+  db.runSync(`DELETE FROM local_profile WHERE id = 'local_user'`);
 }
 
 function enqueueSync(entityType: 'water' | 'todo_add' | 'todo_check', op: string, payload: unknown) {
