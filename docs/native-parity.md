@@ -119,6 +119,6 @@ Columns: `screen | web element | native replacement | status`
 | :--- | :--- | :--- | :--- |
 | Profile (M1) | Biometrics form (`Weight kg`, `Height cm`, `Age`, `Sex`, `Goal`, `Activity Factor`) | `TextInput` (`decimal-pad` / `number-pad`) + native segmented controls | done |
 | Profile (M1) | `Save Target to Database` button + live `Calculated Target` / `BMR` / `TDEE` / `Macros` card | `Pressable` save + live `packages/domain` preview card | done |
-| Profile (Settings) | `24/7 Reminders` card (`Enable` / `Cancel All Reminders`) | `expo-notifications` permission & schedule toggle | pending |
-| Profile (Settings) | `Native Haptics` card (`Tap Light`, `Tap Success` test buttons) | `expo-haptics` impact/notification test controls | pending |
-| Profile (Settings) | `Offline & Serverless` status card + Auth Sign Out / Account Deletion (Phase 5) | Sync queue status indicator + `Sign Out` (clears `expo-secure-store`) + `Delete Account` edge function | pending |
+| Profile (Settings) | `24/7 Reminders` card (`Enable` / `Cancel All Reminders`) | `expo-notifications` permission & schedule toggle | done |
+| Profile (Settings) | `Native Haptics` card (`Tap Light`, `Tap Success` test buttons) | `expo-haptics` impact/notification test controls | done |
+| Profile (Settings) | `Offline & Serverless` status card + Reset Local Profile | Local SQLite & network status card + `Switch / Reset Name Profile` | done |

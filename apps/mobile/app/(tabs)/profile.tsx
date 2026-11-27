@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -9,7 +9,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import { useNetworkState } from 'expo-network';
 import {
   Goal,
   macroSplit,
@@ -20,6 +22,8 @@ import {
 } from '@pulselife/domain';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { useProfile } from '../../lib/profile-context';
+import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
+import { getPendingSyncCount } from '../../lib/sqlite';
 
 export default function ProfileScreen() {
   const { profile, saveProfile, resetProfile } = useProfile();
@@ -31,6 +35,21 @@ export default function ProfileScreen() {
   const [sex, setSex] = useState<Sex>(profile?.sex ?? 'male');
   const [goal, setGoal] = useState<Goal>(profile?.goal ?? 'lose');
   const [activityFactor] = useState<number>(profile?.activityFactor ?? 1.55);
+  const [remindersOn, setRemindersOn] = useState(false);
+  const [pendingSync, setPendingSync] = useState(() => getPendingSyncCount());
+  const networkState = useNetworkState();
+  const isOnline = networkState.isConnected !== false && networkState.isInternetReachable !== false;
+
+  useEffect(() => {
+    getDailyRemindersEnabled().then(setRemindersOn);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      setPendingSync(getPendingSyncCount());
+      getDailyRemindersEnabled().then(setRemindersOn);
+    }, [])
+  );
 
   const computed = useMemo(() => {
     const w = Math.max(30, Number(weightStr) || 75);
@@ -163,6 +182,79 @@ export default function ProfileScreen() {
             <Text style={styles.resetBtnText}>Switch / Reset Name Profile</Text>
           </Pressable>
         </View>
+
+        {/* 24/7 Reminders Card */}
+        <View style={styles.card}>
+          <Text style={styles.kicker}>24/7 REMINDERS</Text>
+          <Text style={styles.sectionTitle}>Daily Check-In Notifications</Text>
+          <Text style={styles.sub}>
+            Status: {remindersOn ? 'Scheduled daily at 09:00' : 'Disabled'}
+          </Text>
+          <View style={styles.row}>
+            <Pressable
+              onPress={async () => {
+                Haptics.selectionAsync().catch(() => {});
+                const next = await toggleDailyReminders(true);
+                setRemindersOn(next);
+                Alert.alert(
+                  next ? 'Reminders Enabled' : 'Permission Required',
+                  next
+                    ? 'Daily check-in reminder scheduled for 09:00.'
+                    : 'Enable notification permissions in system settings.'
+                );
+              }}
+              style={[styles.segmentBtn, remindersOn && styles.segmentActive]}
+            >
+              <Text style={[styles.segmentText, remindersOn && styles.segmentTextActive]}>
+                Enable
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={async () => {
+                Haptics.selectionAsync().catch(() => {});
+                await toggleDailyReminders(false);
+                setRemindersOn(false);
+              }}
+              style={styles.segmentBtn}
+            >
+              <Text style={styles.segmentText}>Cancel All Reminders</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Native Haptics Card */}
+        <View style={styles.card}>
+          <Text style={styles.kicker}>NATIVE HAPTICS</Text>
+          <Text style={styles.sectionTitle}>Tactile Feedback Test</Text>
+          <View style={styles.row}>
+            <Pressable
+              onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})}
+              style={styles.segmentBtn}
+            >
+              <Text style={styles.segmentText}>Tap Light</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+              }
+              style={styles.segmentBtn}
+            >
+              <Text style={styles.segmentText}>Tap Success</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Offline & Serverless Status Card */}
+        <View style={styles.card}>
+          <Text style={styles.kicker}>OFFLINE & SERVERLESS</Text>
+          <Text style={styles.sectionTitle}>Local SQLite Storage</Text>
+          <Text style={styles.sub}>
+            Network: {isOnline ? 'Online' : 'Offline'} · Local Sync Queue: {pendingSync} item(s)
+          </Text>
+          <Text style={styles.sub}>
+            All biometrics, meals, workouts, plans, and weight logs persist locally in expo-sqlite with zero login required.
+          </Text>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -170,7 +262,7 @@ export default function ProfileScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.canvas },
-  scroll: { padding: 16 },
+  scroll: { padding: 16, gap: 14 },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radii.card,
@@ -181,6 +273,7 @@ const styles = StyleSheet.create({
   },
   kicker: { fontSize: 10, fontWeight: '800', color: colors.brand.indigo, letterSpacing: 0.6 },
   title: { fontSize: 22, fontWeight: '800', color: colors.slate.primary },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.slate.primary },
   sub: { fontSize: 12, fontWeight: '600', color: colors.slate.secondary, marginBottom: 4 },
   label: { fontSize: 12, fontWeight: '700', color: colors.slate.secondary },
   input: {
