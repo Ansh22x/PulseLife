@@ -1,6 +1,44 @@
 import * as SQLite from 'expo-sqlite';
 import { SupabaseClient } from '@supabase/supabase-js';
-import { Goal, Sex } from '@pulselife/domain';
+import { dayTotals, Goal, itemMacros, MacroBreakdown, Sex } from '@pulselife/domain';
+import foodsSeed from './foods-seed.json';
+
+export type MealSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner';
+
+export interface LocalFood {
+  id: string;
+  name: string;
+  brand: string;
+  barcode: string | null;
+  per_100g_kcal: number;
+  per_100g_protein: number;
+  per_100g_carb: number;
+  per_100g_fat: number;
+  serving_g: number;
+  source: string;
+}
+
+export interface LocalMealItem {
+  id: string;
+  date_str: string;
+  slot: MealSlot;
+  food_id: string | null;
+  name: string;
+  grams: number;
+  per_100g_kcal: number;
+  per_100g_protein: number;
+  per_100g_carb: number;
+  per_100g_fat: number;
+  kcal: number;
+  protein_g: number;
+  carb_g: number;
+  fat_g: number;
+}
+
+export interface LocalDayMeals {
+  slots: Record<MealSlot, { items: LocalMealItem[]; totals: MacroBreakdown }>;
+  dayTotals: MacroBreakdown;
+}
 
 export interface LocalProfile {
   id: string;
@@ -68,6 +106,35 @@ export function ensureSqliteSchema() {
       title TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'custom',
       checked INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS local_foods (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      brand TEXT NOT NULL,
+      barcode TEXT,
+      per_100g_kcal REAL NOT NULL,
+      per_100g_protein REAL NOT NULL,
+      per_100g_carb REAL NOT NULL,
+      per_100g_fat REAL NOT NULL,
+      serving_g REAL NOT NULL,
+      source TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS local_meal_items (
+      id TEXT PRIMARY KEY NOT NULL,
+      date_str TEXT NOT NULL,
+      slot TEXT NOT NULL,
+      food_id TEXT,
+      name TEXT NOT NULL,
+      grams REAL NOT NULL,
+      per_100g_kcal REAL NOT NULL,
+      per_100g_protein REAL NOT NULL,
+      per_100g_carb REAL NOT NULL,
+      per_100g_fat REAL NOT NULL,
+      kcal REAL NOT NULL,
+      protein_g REAL NOT NULL,
+      carb_g REAL NOT NULL,
+      fat_g REAL NOT NULL,
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sync_queue (
@@ -309,4 +376,191 @@ export async function flushSyncQueue(supabase: SupabaseClient, userId: string): 
     }
   }
   return synced;
+}
+
+let foodsSeeded = false;
+function ensureFoodsSeeded() {
+  ensureSqliteSchema();
+  if (foodsSeeded) return;
+  const countRow = db.getFirstSync<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM local_foods`);
+  if (Number(countRow?.cnt ?? 0) === 0) {
+    for (const f of foodsSeed as any[]) {
+      db.runSync(
+        `INSERT OR IGNORE INTO local_foods (id, name, brand, barcode, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, serving_g, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          f.id,
+          f.name,
+          f.brand || 'USDA',
+          f.barcode || null,
+          Number(f.per_100g_kcal),
+          Number(f.per_100g_protein),
+          Number(f.per_100g_carb),
+          Number(f.per_100g_fat),
+          Number(f.serving_g || 100),
+          f.source || 'usda',
+        ]
+      );
+    }
+  }
+  foodsSeeded = true;
+}
+
+export function searchFoodsLocal(query: string): LocalFood[] {
+  ensureFoodsSeeded();
+  const q = `%${query.trim()}%`;
+  return db.getAllSync<LocalFood>(
+    query.trim()
+      ? `SELECT * FROM local_foods WHERE name LIKE ? OR brand LIKE ? ORDER BY name ASC LIMIT 30`
+      : `SELECT * FROM local_foods ORDER BY name ASC LIMIT 30`,
+    query.trim() ? [q, q] : []
+  );
+}
+
+export function lookupBarcodeLocal(barcode: string): LocalFood | null {
+  ensureFoodsSeeded();
+  const code = barcode.trim();
+  if (!code) return null;
+  return db.getFirstSync<LocalFood>(`SELECT * FROM local_foods WHERE barcode = ? LIMIT 1`, [code]) ?? null;
+}
+
+export function getDayMealsLocal(dateStr: string): LocalDayMeals {
+  ensureSqliteSchema();
+  const rows = db.getAllSync<LocalMealItem>(
+    `SELECT * FROM local_meal_items WHERE date_str = ? ORDER BY created_at ASC`,
+    [dateStr]
+  );
+
+  const emptyTotals = (): MacroBreakdown => ({ kcal: 0, protein_g: 0, carb_g: 0, fat_g: 0 });
+  const slots: Record<MealSlot, { items: LocalMealItem[]; totals: MacroBreakdown }> = {
+    breakfast: { items: [], totals: emptyTotals() },
+    lunch: { items: [], totals: emptyTotals() },
+    snack: { items: [], totals: emptyTotals() },
+    dinner: { items: [], totals: emptyTotals() },
+  };
+
+  for (const r of rows) {
+    const s: MealSlot =
+      r.slot === 'breakfast' || r.slot === 'lunch' || r.slot === 'snack' || r.slot === 'dinner'
+        ? r.slot
+        : 'lunch';
+    slots[s].items.push(r);
+  }
+
+  (['breakfast', 'lunch', 'snack', 'dinner'] as MealSlot[]).forEach((s) => {
+    slots[s].totals = dayTotals(slots[s].items);
+  });
+
+  return {
+    slots,
+    dayTotals: dayTotals(rows),
+  };
+}
+
+export function addMealItemLocal(params: {
+  dateStr: string;
+  slot: MealSlot;
+  foodId?: string | null;
+  name: string;
+  grams: number;
+  per_100g_kcal: number;
+  per_100g_protein: number;
+  per_100g_carb: number;
+  per_100g_fat: number;
+}): LocalDayMeals {
+  ensureSqliteSchema();
+  const g = Math.max(1, params.grams);
+  const macros = itemMacros(g, {
+    per_100g_kcal: params.per_100g_kcal,
+    per_100g_protein: params.per_100g_protein,
+    per_100g_carb: params.per_100g_carb,
+    per_100g_fat: params.per_100g_fat,
+  });
+  const id = makeId('meal');
+  db.runSync(
+    `INSERT INTO local_meal_items (id, date_str, slot, food_id, name, grams, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, kcal, protein_g, carb_g, fat_g, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      params.dateStr,
+      params.slot,
+      params.foodId ?? null,
+      params.name,
+      g,
+      params.per_100g_kcal,
+      params.per_100g_protein,
+      params.per_100g_carb,
+      params.per_100g_fat,
+      macros.kcal,
+      macros.protein_g,
+      macros.carb_g,
+      macros.fat_g,
+      new Date().toISOString(),
+    ]
+  );
+  return getDayMealsLocal(params.dateStr);
+}
+
+export function updateMealItemGramsLocal(id: string, nextGrams: number, dateStr: string): LocalDayMeals {
+  ensureSqliteSchema();
+  const row = db.getFirstSync<LocalMealItem>(`SELECT * FROM local_meal_items WHERE id = ?`, [id]);
+  if (!row) return getDayMealsLocal(dateStr);
+  const g = Math.max(10, nextGrams);
+  const macros = itemMacros(g, {
+    per_100g_kcal: row.per_100g_kcal,
+    per_100g_protein: row.per_100g_protein,
+    per_100g_carb: row.per_100g_carb,
+    per_100g_fat: row.per_100g_fat,
+  });
+  db.runSync(
+    `UPDATE local_meal_items SET grams = ?, kcal = ?, protein_g = ?, carb_g = ?, fat_g = ? WHERE id = ?`,
+    [g, macros.kcal, macros.protein_g, macros.carb_g, macros.fat_g, id]
+  );
+  return getDayMealsLocal(dateStr);
+}
+
+export function deleteMealItemLocal(id: string, dateStr: string): LocalDayMeals {
+  ensureSqliteSchema();
+  db.runSync(`DELETE FROM local_meal_items WHERE id = ?`, [id]);
+  return getDayMealsLocal(dateStr);
+}
+
+export interface OfflineSnapCandidate {
+  id: string;
+  ai_name: string;
+  grams: number;
+  confidence: number;
+  confirmed: boolean;
+  food: LocalFood;
+}
+
+export function analyzeMealTextOffline(query: string): OfflineSnapCandidate[] {
+  ensureFoodsSeeded();
+  const parts = query
+    .split(/,|and|\+/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const allFoods = searchFoodsLocal('');
+  return parts.map((part, idx) => {
+    const lower = part.toLowerCase();
+    const gramMatch = lower.match(/(\d+)\s*g\b/);
+    const grams = gramMatch ? Math.max(10, Number(gramMatch[1])) : 120;
+    const matched =
+      allFoods.find((f) =>
+        lower.split(/\s+/).some((w) => w.length > 2 && f.name.toLowerCase().includes(w))
+      ) ?? allFoods[idx % allFoods.length];
+
+    // If user didn't specify explicit grams, simulate < 0.7 confidence gate for portion confirmation
+    const confidence = gramMatch ? 0.92 : 0.62;
+    return {
+      id: makeId(`cand_${idx}`),
+      ai_name: part,
+      grams,
+      confidence,
+      confirmed: confidence >= 0.7,
+      food: matched,
+    };
+  });
 }

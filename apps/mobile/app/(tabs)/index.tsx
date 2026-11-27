@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, radii } from '@pulselife/ui-tokens';
@@ -19,6 +19,7 @@ import { CalorieDonut } from '../../components/CalorieDonut';
 import { formatReadableDate, getTodayDateStr, shiftDateStr } from '../../lib/date';
 import {
   addTodoLocal,
+  getDayMealsLocal,
   getPendingSyncCount,
   getTodosLocal,
   getWaterSummaryLocal,
@@ -53,19 +54,29 @@ export default function TodayScreen() {
   const defaultTargetKcal = targetKcal(defaultTdee, goalVal, defaultBmr, sexVal);
   const defaultMacros = macroSplit(defaultTargetKcal, wKg, goalVal);
 
-  const [consumedKcal] = useState(0);
-  const [proteinG] = useState(0);
-  const [carbG] = useState(0);
-  const [fatG] = useState(0);
+  const [mealTotals, setMealTotals] = useState(() => getDayMealsLocal(selectedDate).dayTotals);
+  const consumedKcal = mealTotals.kcal;
+  const proteinG = mealTotals.protein_g;
+  const carbG = mealTotals.carb_g;
+  const fatG = mealTotals.fat_g;
   const latestWeightKg = wKg;
   const emaWeightKg = wKg;
 
-  // Re-read local SQLite synchronously whenever selectedDate changes
+  // Re-read local SQLite synchronously whenever selectedDate changes or screen focuses
   useEffect(() => {
     setWater(getWaterSummaryLocal(selectedDate));
     setTodos(getTodosLocal(selectedDate));
+    setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
     setPendingSync(getPendingSyncCount());
   }, [selectedDate]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
+      setWater(getWaterSummaryLocal(selectedDate));
+      setTodos(getTodosLocal(selectedDate));
+    }, [selectedDate])
+  );
 
   const handleLogWater = (ml: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});

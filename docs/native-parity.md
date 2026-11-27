@@ -9,11 +9,11 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Global Shell | Top sticky header (`PulseLife` icon + title + status dot) | Native Expo Router stack/tab header with safe-area top inset (`useSafeAreaInsets`) | pending |
+| Global Shell | Top sticky header (`PulseLife` icon + title + status dot) | Native Expo Router stack/tab header with safe-area top inset (`useSafeAreaInsets`) | done |
 | Global Shell | Header `24/7 Reminders` toggle button (`handleToggleDailyReminders`) | Header icon button wired to `expo-notifications` permission + schedule state | pending |
-| Global Shell | Header `Milestones` diagnostic drawer toggle (`showMilestoneBar`) | Dev-only diagnostics toggle (`__DEV__` or Profile settings sheet) | pending |
-| Global Shell | Fixed bottom navigation bar (`Today`, `Nutrition`, `Workout`, `Progress`, `Profile`) | Expo Router `<Tabs>` (`(tabs)/index`, `nutrition`, `workout`, `progress`, `profile`) with native tab bar & haptics | pending |
-| Global Shell | Auth gate (currently `getSessionUser` header/demo fallback on web) | Root layout auth gate (`expo-secure-store` session + email OTP / Apple / Google auth screens) | pending |
+| Global Shell | Header `Milestones` diagnostic drawer toggle (`showMilestoneBar`) | Dev-only diagnostics toggle (`__DEV__` or Profile settings sheet) | done |
+| Global Shell | Fixed bottom navigation bar (`Today`, `Nutrition`, `Workout`, `Progress`, `Profile`) | Expo Router `<Tabs>` (`(tabs)/index`, `nutrition`, `workout`, `progress`, `profile`) with native tab bar & haptics | done |
+| Global Shell | Auth gate (currently `getSessionUser` header/demo fallback on web) | Serverless local Name & Profile creator (`(onboarding)/create-profile` + `expo-sqlite` `local_profile` gate) | done |
 
 ---
 
@@ -21,15 +21,15 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Today (M8) | Date switcher (`<`, formatted date pill, `>`, `Today` button) | Native date stepper bar (`Pressable` chevrons + `DateTimePicker` modal on date tap + `Today` pill) | pending |
-| Today (M8) | Calorie Donut Ring SVG (`consumed`, `target`, `remaining`, `pct`) + `Log Food` shortcut (`setActiveTab('m3')`) | `@shopify/react-native-skia` arc donut + `router.push('/nutrition')` | pending |
-| Today (M8) | Macro progress bars (`Protein`, `Carbs`, `Fat` g / target) | Native `View` progress bars using `packages/ui-tokens` colors & animated width | pending |
-| Today (M8) | Water Intake card (`totalMl / targetMl`, `glasses`, progress bar) | `expo-sqlite` backed hydration card with instant local state + sync queue | pending |
-| Today (M8) | Water quick-add buttons (`+250 ml (1 Glass)`, `+500 ml (Bottle)`) | `Pressable` buttons + `expo-haptics` medium impact + `expo-sqlite` write & sync queue | pending |
-| Today (M8) | Daily Habits & Recovery Checklist (`checkbox` toggle per item, `Auto` badge) | `FlatList` / `Pressable` rows with animated check + `expo-haptics` + `expo-sqlite` write & sync queue | pending |
-| Today (M8) | Add Custom Task input + `Add` button (`handleAddTodo`) | `TextInput` (`returnKeyType="done"`) + `Pressable` Add button writing to `expo-sqlite` + sync queue | pending |
-| Today (M8) | Next Scheduled Workout card + `Start Workout` button (`setActiveTab('m6')`) | Native card with compound exercise preview + `router.push('/workout')` | pending |
-| Today (M8) | Weight Trend Teaser card (`latestScaleWeight`, `emaWeight`, `weeklyRate`) + `View Chart` button (`setActiveTab('m5')`) | Native summary card + `router.push('/progress')` | pending |
+| Today (M8) | Date switcher (`<`, formatted date pill, `>`, `Today` button) | Native date stepper bar (`Pressable` chevrons + `Today` pill) | done |
+| Today (M8) | Calorie Donut Ring SVG (`consumed`, `target`, `remaining`, `pct`) + `Log Food` shortcut (`setActiveTab('m3')`) | `@shopify/react-native-skia` arc donut + `router.push('/(tabs)/nutrition')` | done |
+| Today (M8) | Macro progress bars (`Protein`, `Carbs`, `Fat` g / target) | Native `View` progress bars using `packages/ui-tokens` colors & animated width | done |
+| Today (M8) | Water Intake card (`totalMl / targetMl`, `glasses`, progress bar) | `expo-sqlite` backed hydration card with instant local state + sync queue | done |
+| Today (M8) | Water quick-add buttons (`+250 ml (1 Glass)`, `+500 ml (Bottle)`) | `Pressable` buttons + `expo-haptics` medium impact + `expo-sqlite` write & sync queue | done |
+| Today (M8) | Daily Habits & Recovery Checklist (`checkbox` toggle per item, `Auto` badge) | `Pressable` rows with animated check + `expo-haptics` + `expo-sqlite` write & sync queue | done |
+| Today (M8) | Add Custom Task input + `Add` button (`handleAddTodo`) | `TextInput` (`returnKeyType="done"`) + `Pressable` Add button writing to `expo-sqlite` + sync queue | done |
+| Today (M8) | Next Scheduled Workout card + `Start Workout` button (`setActiveTab('m6')`) | Native card with compound exercise preview + `router.push('/(tabs)/workout')` | done |
+| Today (M8) | Weight Trend Teaser card (`latestScaleWeight`, `emaWeight`, `weeklyRate`) + `View Chart` button (`setActiveTab('m5')`) | Native summary card + `router.push('/(tabs)/progress')` | done |
 
 ---
 
@@ -117,8 +117,8 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Profile (M1) | Biometrics form (`Weight kg`, `Height cm`, `Age`, `Sex`, `Goal`, `Activity Factor`) | `TextInput` (`decimal-pad` / `number-pad`) + native `Picker` / segmented controls | pending |
-| Profile (M1) | `Save Target to Database` button + live `Calculated Target` / `BMR` / `TDEE` / `Macros` card | `Pressable` save + live `packages/domain` preview card | pending |
+| Profile (M1) | Biometrics form (`Weight kg`, `Height cm`, `Age`, `Sex`, `Goal`, `Activity Factor`) | `TextInput` (`decimal-pad` / `number-pad`) + native segmented controls | done |
+| Profile (M1) | `Save Target to Database` button + live `Calculated Target` / `BMR` / `TDEE` / `Macros` card | `Pressable` save + live `packages/domain` preview card | done |
 | Profile (Settings) | `24/7 Reminders` card (`Enable` / `Cancel All Reminders`) | `expo-notifications` permission & schedule toggle | pending |
 | Profile (Settings) | `Native Haptics` card (`Tap Light`, `Tap Success` test buttons) | `expo-haptics` impact/notification test controls | pending |
 | Profile (Settings) | `Offline & Serverless` status card + Auth Sign Out / Account Deletion (Phase 5) | Sync queue status indicator + `Sign Out` (clears `expo-secure-store`) + `Delete Account` edge function | pending |
