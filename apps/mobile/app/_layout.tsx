@@ -3,6 +3,8 @@ import { ActivityIndicator, View } from 'react-native';
 import { Slot, useRouter, useSegments } from 'expo-router';
 import { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { colors } from '@pulselife/ui-tokens';
 import { supabase, registerSupabaseAppStateRefresh } from '../lib/supabase';
 
@@ -51,7 +53,6 @@ export default function RootLayout() {
     }
   }, [initialized, session, segments, router]);
 
-  // Hold rendering protected or auth trees until session state is hydrated (prevents flash)
   if (!initialized) {
     return (
       <View
@@ -69,9 +70,11 @@ export default function RootLayout() {
   }
 
   return (
-    <>
-      <StatusBar style="dark" />
-      <Slot />
-    </>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <BottomSheetModalProvider>
+        <StatusBar style="dark" />
+        <Slot />
+      </BottomSheetModalProvider>
+    </GestureHandlerRootView>
   );
 }
