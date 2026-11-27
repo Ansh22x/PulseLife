@@ -28,6 +28,7 @@ import {
   logWaterLocal,
   toggleTodoLocal,
 } from '../../lib/sqlite';
+import { getActivePlanLocal, getWeightTrendLocal } from '../../lib/sqlite-fitness';
 import { useProfile } from '../../lib/profile-context';
 
 export default function TodayScreen() {
@@ -55,27 +56,33 @@ export default function TodayScreen() {
   const defaultMacros = macroSplit(defaultTargetKcal, wKg, goalVal);
 
   const [mealTotals, setMealTotals] = useState(() => getDayMealsLocal(selectedDate).dayTotals);
+  const [weightSummary, setWeightSummary] = useState(() => getWeightTrendLocal(goalVal));
+  const [nextPlanDay, setNextPlanDay] = useState(() => getActivePlanLocal().days[0]?.label ?? 'Push Hypertrophy');
   const consumedKcal = mealTotals.kcal;
   const proteinG = mealTotals.protein_g;
   const carbG = mealTotals.carb_g;
   const fatG = mealTotals.fat_g;
-  const latestWeightKg = wKg;
-  const emaWeightKg = wKg;
+  const latestWeightKg = weightSummary.currentWeight;
+  const emaWeightKg = weightSummary.currentEma;
 
   // Re-read local SQLite synchronously whenever selectedDate changes or screen focuses
   useEffect(() => {
     setWater(getWaterSummaryLocal(selectedDate));
     setTodos(getTodosLocal(selectedDate));
     setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
+    setWeightSummary(getWeightTrendLocal(goalVal));
+    setNextPlanDay(getActivePlanLocal().days[0]?.label ?? 'Push Hypertrophy');
     setPendingSync(getPendingSyncCount());
-  }, [selectedDate]);
+  }, [selectedDate, goalVal]);
 
   useFocusEffect(
     useCallback(() => {
       setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
       setWater(getWaterSummaryLocal(selectedDate));
       setTodos(getTodosLocal(selectedDate));
-    }, [selectedDate])
+      setWeightSummary(getWeightTrendLocal(goalVal));
+      setNextPlanDay(getActivePlanLocal().days[0]?.label ?? 'Push Hypertrophy');
+    }, [selectedDate, goalVal])
   );
 
   const handleLogWater = (ml: number) => {
@@ -317,7 +324,7 @@ export default function TodayScreen() {
             <View style={styles.cardHeaderRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.kicker}>NEXT SCHEDULED WORKOUT</Text>
-                <Text style={styles.cardTitle}>Day 1: Push Hypertrophy</Text>
+                <Text style={styles.cardTitle}>{nextPlanDay}</Text>
               </View>
               <Pressable
                 onPress={() => router.push('/(tabs)/workout')}

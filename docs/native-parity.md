@@ -37,15 +37,15 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Nutrition (Hub) | Segmented sub-nav (`Food Diary`, `Database & Barcode`, `AI Meal Snap`) | Native segmented control (`@react-native-segmented-control/segmented-control` or native pill control) | pending |
-| Food Diary (M3) | Date switcher (`<`, date display, `>`, `Today`) | Native date stepper bar synced with shared date state | pending |
-| Food Diary (M3) | `Snap Meal` (`setActiveTab('m4')`) & `Add Meal` (`setIsAddModalOpen(true)`) CTAs | Native `Pressable` buttons opening AI Snap screen or Add Meal bottom sheet | pending |
-| Food Diary (M3) | Daily Calorie & Macro Target Progress Card | Skia/View progress bars from `packages/ui-tokens` | pending |
-| Food Diary (M3) | Meal Slot Cards (`Breakfast`, `Lunch`, `Snack`, `Dinner`) with slot totals & `+ Add` | Segmented control / collapsible slot sections with `+ Add` per slot | pending |
-| Food Diary (M3) | Logged meal item row (`-10g` button, `+10g` button, `Trash` delete button) | `Swipeable` (`react-native-gesture-handler`) + `expo-haptics` for delete, `Pressable` `-10g`/`+10g` steppers | pending |
-| Food Diary (M3) | Add Meal Modal (`Search Foods` vs `Custom Food Builder` tabs) | Native `@gorhom/bottom-sheet` or `Modal` (`presentationStyle="pageSheet"`) with segmented toggle | pending |
-| Food Diary (M3) | Search Foods tab: query input, result list selection, `grams` input, live macro preview | `TextInput` + `FlatList` + `TextInput` (`keyboardType="decimal-pad"`) + `packages/domain` `itemMacros` preview | pending |
-| Food Diary (M3) | Custom Food tab: `name`, `grams`, `per_100g` kcal/protein/carb/fat inputs + `Confirm & Log Meal` | Native `TextInput` fields (`decimal-pad` for numbers) + `Pressable` submit | pending |
+| Nutrition (Hub) | Segmented sub-nav (`Food Diary`, `Database & Barcode`, `AI Meal Snap`) | Native segmented control (`@react-native-segmented-control/segmented-control`) | done |
+| Food Diary (M3) | Date switcher (`<`, date display, `>`, `Today`) | Native date stepper bar synced with shared date state | done |
+| Food Diary (M3) | `Snap Meal` (`setActiveTab('m4')`) & `Add Meal` (`setIsAddModalOpen(true)`) CTAs | Native `Pressable` buttons opening AI Snap sub-tab or Add Meal `pageSheet` modal | done |
+| Food Diary (M3) | Daily Calorie & Macro Target Progress Card | Native card synced with local profile & `@pulselife/domain` targets | done |
+| Food Diary (M3) | Meal Slot Cards (`Breakfast`, `Lunch`, `Snack`, `Dinner`) with slot totals & `+ Add` | Segmented control for slots with `+ Add` per slot | done |
+| Food Diary (M3) | Logged meal item row (`-10g` button, `+10g` button, `Trash` delete button) | `Swipeable` (`react-native-gesture-handler`) + `expo-haptics` for delete, `Pressable` `-10g`/`+10g` steppers | done |
+| Food Diary (M3) | Add Meal Modal (`Search Foods` vs `Custom Food Builder` tabs) | Native `Modal` (`presentationStyle="pageSheet"`) with segmented toggle | done |
+| Food Diary (M3) | Search Foods tab: query input, result list selection, `grams` input, live macro preview | `TextInput` + scrollable list + `TextInput` (`keyboardType="decimal-pad"`) + `@pulselife/domain` `itemMacros` preview | done |
+| Food Diary (M3) | Custom Food tab: `name`, `grams`, `per_100g` kcal/protein/carb/fat inputs + `Confirm & Log Meal` | Native `TextInput` fields (`decimal-pad` for numbers) + `Pressable` submit | done |
 
 ---
 
@@ -53,9 +53,9 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Food Search (M2) | Search query input (`searchQuery`) + live food results list (`handleSelectFood`) | `TextInput` (`clearButtonMode="while-editing"`) + `FlatList` results with USDA/OFF badges | pending |
-| Food Search (M2) | Barcode Lookup input (`barcodeQuery`) + `Lookup` button (`handleBarcodeLookup`) | `expo-camera` live barcode scanner with torch toggle + manual barcode `TextInput` fallback | pending |
-| Food Search (M2) | Barcode result card / error banner | Native result card + inline error state (404 / rate-limit 429 handling) | pending |
+| Food Search (M2) | Search query input (`searchQuery`) + live food results list (`handleSelectFood`) | `TextInput` (`clearButtonMode="while-editing"`) + seeded `expo-sqlite` results | done |
+| Food Search (M2) | Barcode Lookup input (`barcodeQuery`) + `Lookup` button (`handleBarcodeLookup`) | Manual barcode `TextInput` lookup (`expo-camera` torch scanner follows in Phase 4) | done |
+| Food Search (M2) | Barcode result card / error banner | Native result card + inline error state | done |
 
 ---
 
@@ -63,13 +63,13 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| AI Meal Snap (M4) | Mode toggle (`Photo Snap` vs `Describe Text`) | Native segmented control | pending |
-| AI Meal Snap (M4) | Photo upload / camera input & sample trigger (`runAnalyze()`) | `expo-image-picker` (camera + library) + `expo-image-manipulator` downscale -> existing Vision edge function | pending |
-| AI Meal Snap (M4) | Text description input + `Analyze` button (`runAnalyze('text')`) | `TextInput` + `Pressable` calling existing analyze endpoint | pending |
-| AI Meal Snap (M4) | Target meal slot selector (`breakfast`, `lunch`, `snack`, `dinner`) | Native segmented control / picker | pending |
-| AI Meal Snap (M4) | Candidate review list: `<0.7` confidence gate checkbox (`handleToggleConfirmCandidate`) | Native `Switch` / `Pressable` confirmation gate blocking commit until confirmed | pending |
-| AI Meal Snap (M4) | Candidate gram slider (`<input type="range">`) + live `computed_macros` | Native `Slider` (`@react-native-community/slider`) snapped to increments + `expo-haptics` selection tick | pending |
-| AI Meal Snap (M4) | Corrections / candidate edits + `Commit N Item(s) to Slot` button (`handleCommitSnap`) | Native commit CTA posting corrections to existing table + `expo-haptics` success | pending |
+| AI Meal Snap (M4) | Mode toggle (`Photo Snap` vs `Describe Text`) | Text parser active in Phase 3 (`expo-image-picker` vision capture follows in Phase 4) | done |
+| AI Meal Snap (M4) | Photo upload / camera input & sample trigger (`runAnalyze()`) | Deferred to Phase 4 (`expo-image-picker` + `expo-image-manipulator`) | pending |
+| AI Meal Snap (M4) | Text description input + `Analyze` button (`runAnalyze('text')`) | `TextInput` + `Pressable` offline/deterministic meal analyzer | done |
+| AI Meal Snap (M4) | Target meal slot selector (`breakfast`, `lunch`, `snack`, `dinner`) | Synced with Nutrition slot segmented control | done |
+| AI Meal Snap (M4) | Candidate review list: `<0.7` confidence gate checkbox (`handleToggleConfirmCandidate`) | Native `Switch` confirmation gate blocking commit until confirmed | done |
+| AI Meal Snap (M4) | Candidate gram slider (`<input type="range">`) + live `computed_macros` | Native `Slider` (`@react-native-community/slider`) + `expo-haptics` selection tick | done |
+| AI Meal Snap (M4) | Corrections / candidate edits + `Commit N Item(s) to Slot` button (`handleCommitSnap`) | Native commit CTA saving to `expo-sqlite` + `expo-haptics` success | done |
 
 ---
 
