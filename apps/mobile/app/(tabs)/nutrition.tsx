@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
+  Image,
   Modal,
   Pressable,
   SafeAreaView,
@@ -14,6 +15,9 @@ import {
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import SegmentedControl from '@react-native-segmented-control/segmented-control';
 import Slider from '@react-native-community/slider';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -95,9 +99,14 @@ export default function NutritionScreen() {
   const [barcodeInput, setBarcodeInput] = useState('011110000001');
   const [barcodeResult, setBarcodeResult] = useState<LocalFood | null>(null);
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [scannedLock, setScannedLock] = useState(false);
 
   // ── M4 AI Meal Snap State ──
   const [snapText, setSnapText] = useState('200g chicken breast, jasmine rice');
+  const [snapPhotoUri, setSnapPhotoUri] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<OfflineSnapCandidate[]>([]);
 
   const modalSearchResults = useMemo(() => searchFoodsLocal(modalQuery), [modalQuery]);
@@ -187,15 +196,68 @@ export default function NutritionScreen() {
     Alert.alert('Logged', `Added ${food.name} (${food.serving_g || 100}g) to ${SLOT_LABELS[slotIndex]}.`);
   };
 
-  const handleBarcodeLookup = () => {
+  const handleBarcodeLookup = (codeOverride?: string) => {
     Haptics.selectionAsync().catch(() => {});
-    const found = lookupBarcodeLocal(barcodeInput);
+    const target = codeOverride ?? barcodeInput;
+    const found = lookupBarcodeLocal(target);
     if (found) {
       setBarcodeResult(found);
       setBarcodeError(null);
     } else {
       setBarcodeResult(null);
-      setBarcodeError(`No food found for barcode "${barcodeInput.trim()}".`);
+      setBarcodeError(`No food found for barcode "${target.trim()}".`);
+    }
+  };
+
+  const handleOpenScanner = async () => {
+    if (!cameraPermission?.granted) {
+      const res = await requestCameraPermission();
+      if (!res.granted) {
+        Alert.alert('Camera Permission Needed', 'Allow camera access to scan food barcodes.');
+        return;
+      }
+    }
+    setScannedLock(false);
+    setTorchOn(false);
+    setScannerOpen(true);
+  };
+
+  const handleBarcodeScanned = (result: { data: string }) => {
+    if (scannedLock) return;
+    setScannedLock(true);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setBarcodeInput(result.data);
+    setScannerOpen(false);
+    handleBarcodeLookup(result.data);
+  };
+
+  const handlePickSnapPhoto = async (useCamera: boolean) => {
+    try {
+      const perm = useCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission Needed', 'Allow camera or photo library access to snap a meal.');
+        return;
+      }
+      const picked = useCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+
+      const manipulated = await ImageManipulator.manipulateAsync(
+        picked.assets[0].uri,
+        [{ resize: { width: 1024 } }],
+        { compress: 0.75, format: ImageManipulator.SaveFormat.JPEG }
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setSnapPhotoUri(manipulated.uri);
+      // Run offline meal parser with current description (or fallback sample) so user can tune grams
+      const query = snapText.trim() || '200g chicken breast, jasmine rice';
+      setCandidates(analyzeMealTextOffline(query));
+    } catch {
+      Alert.alert('Photo Error', 'Could not capture or process that image.');
     }
   };
 
@@ -348,9 +410,9 @@ export default function NutritionScreen() {
         {subTabIndex === 1 && (
           <>
             <View style={styles.card}>
-              <Text style={styles.kicker}>BARCODE LOOKUP (MANUAL)</Text>
+              <Text style={styles.kicker}>BARCODE LOOKUP & CAMERA SCAN</Text>
               <Text style={styles.subHint}>
-                Sample barcodes: 011110000001 (Chicken), 011110000003 (Salmon). Live camera scan arrives in Phase 4.
+                Scan a product barcode with your camera or test sample codes: 011110000001, 011110000003.
               </Text>
               <View style={styles.rowGap}>
                 <TextInput
@@ -360,8 +422,12 @@ export default function NutritionScreen() {
                   placeholder="Enter barcode..."
                   style={[styles.input, { flex: 1 }]}
                 />
-                <Pressable onPress={handleBarcodeLookup} style={styles.primaryPill}>
+                <Pressable onPress={() => handleBarcodeLookup()} style={styles.primaryPill}>
                   <Text style={styles.primaryPillText}>Lookup</Text>
+                </Pressable>
+                <Pressable onPress={handleOpenScanner} style={styles.scanPill}>
+                  <Ionicons name="barcode-outline" size={16} color={colors.surface} />
+                  <Text style={styles.primaryPillText}>Scan</Text>
                 </Pressable>
               </View>
               {barcodeResult && (
@@ -405,13 +471,31 @@ export default function NutritionScreen() {
           </>
         )}
 
-        {/* ── SUB-TAB 2: AI MEAL SNAP TEXT & SLIDERS (M4) ── */}
+        {/* ── SUB-TAB 2: AI MEAL SNAP PHOTO & TEXT (M4) ── */}
         {subTabIndex === 2 && (
           <View style={styles.card}>
-            <Text style={styles.kicker}>MEAL SNAP PARSER & 0.7 CONFIDENCE GATE</Text>
+            <Text style={styles.kicker}>MEAL SNAP PHOTO & 0.7 CONFIDENCE GATE</Text>
             <Text style={styles.subHint}>
-              Describe your meal. Items without explicit gram weights trigger the &lt;0.7 confidence gate.
+              Snap a meal photo or describe your meal. Items without explicit gram weights trigger the &lt;0.7 confidence gate.
             </Text>
+            <View style={styles.rowGap}>
+              <Pressable onPress={() => handlePickSnapPhoto(true)} style={[styles.scanPill, { flex: 1, justifyContent: 'center', paddingVertical: 10 }]}>
+                <Ionicons name="camera-outline" size={16} color={colors.surface} />
+                <Text style={styles.primaryPillText}>Take Photo</Text>
+              </Pressable>
+              <Pressable onPress={() => handlePickSnapPhoto(false)} style={[styles.secondaryPill, { flex: 1, alignItems: 'center', paddingVertical: 10, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}>
+                <Ionicons name="images-outline" size={16} color={colors.slate.primary} />
+                <Text style={styles.secondaryPillText}>Pick Photo</Text>
+              </Pressable>
+            </View>
+            {snapPhotoUri && (
+              <View style={styles.snapPreviewWrap}>
+                <Image source={{ uri: snapPhotoUri }} style={styles.snapPreviewImg} resizeMode="cover" />
+                <Pressable onPress={() => setSnapPhotoUri(null)} style={styles.snapClearBtn}>
+                  <Ionicons name="close-circle" size={22} color={colors.surface} />
+                </Pressable>
+              </View>
+            )}
             <TextInput
               value={snapText}
               onChangeText={setSnapText}
@@ -594,6 +678,39 @@ export default function NutritionScreen() {
           </ScrollView>
         </SafeAreaView>
       </Modal>
+
+      {/* Barcode Camera Scanner Modal */}
+      <Modal
+        visible={scannerOpen}
+        animationType="slide"
+        onRequestClose={() => setScannerOpen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: '#000' }}>
+          <CameraView
+            style={{ flex: 1 }}
+            facing="back"
+            enableTorch={torchOn}
+            barcodeScannerSettings={{
+              barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128'],
+            }}
+            onBarcodeScanned={handleBarcodeScanned}
+          />
+          <SafeAreaView style={styles.scannerOverlay} pointerEvents="box-none">
+            <View style={styles.scannerTopBar}>
+              <Pressable onPress={() => setTorchOn((t) => !t)} style={styles.scannerBtn}>
+                <Ionicons name={torchOn ? 'flash' : 'flash-outline'} size={20} color="#fff" />
+                <Text style={styles.scannerBtnText}>{torchOn ? 'Torch On' : 'Torch'}</Text>
+              </Pressable>
+              <Pressable onPress={() => setScannerOpen(false)} style={styles.scannerBtn}>
+                <Ionicons name="close" size={20} color="#fff" />
+                <Text style={styles.scannerBtnText}>Close</Text>
+              </Pressable>
+            </View>
+            <View style={styles.scannerFrame} />
+            <Text style={styles.scannerHint}>Point camera at a food barcode</Text>
+          </SafeAreaView>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -698,6 +815,53 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   primaryPillText: { color: colors.surface, fontSize: 12, fontWeight: '800' },
+  scanPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.slate.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  snapPreviewWrap: { position: 'relative', borderRadius: 14, overflow: 'hidden', height: 180 },
+  snapPreviewImg: { width: '100%', height: '100%' },
+  snapClearBtn: { position: 'absolute', top: 8, right: 8, backgroundColor: 'rgba(15,23,42,0.65)', borderRadius: 16, padding: 2 },
+  scannerOverlay: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+  },
+  scannerTopBar: { width: '100%', flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  scannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15,23,42,0.75)',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  scannerBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  scannerFrame: {
+    width: 260,
+    height: 150,
+    borderWidth: 2,
+    borderColor: '#38BDF8',
+    borderRadius: 16,
+    backgroundColor: 'transparent',
+  },
+  scannerHint: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+    backgroundColor: 'rgba(15,23,42,0.75)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    marginBottom: 24,
+  },
   secondaryPill: { backgroundColor: colors.surfaceSubtle, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
   secondaryPillText: { color: colors.slate.primary, fontSize: 12, fontWeight: '700' },
   emptyText: { fontSize: 12, color: colors.slate.secondary, fontStyle: 'italic' },

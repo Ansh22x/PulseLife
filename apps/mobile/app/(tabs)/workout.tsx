@@ -31,6 +31,7 @@ import {
   logSetLocal,
   startSessionLocal,
 } from '../../lib/sqlite-fitness';
+import { cancelScheduledNotification, scheduleRestTimerNotification } from '../../lib/notifications';
 
 const NativeSegmentedControl = SegmentedControl as unknown as React.ComponentType<{
   values: string[];
@@ -62,6 +63,26 @@ export default function WorkoutScreen() {
   const [restSeconds, setRestSeconds] = useState(90);
   const [timerLeft, setTimerLeft] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
+  const restNotifIdRef = useRef<string | null>(null);
+
+  const startRestTimer = useCallback((seconds: number) => {
+    const prevId = restNotifIdRef.current;
+    restNotifIdRef.current = null;
+    if (prevId) cancelScheduledNotification(prevId);
+    setTimerLeft(seconds);
+    setTimerRunning(true);
+    scheduleRestTimerNotification(seconds).then((id) => {
+      restNotifIdRef.current = id;
+    });
+  }, []);
+
+  const stopRestTimer = useCallback((resetZero: boolean) => {
+    setTimerRunning(false);
+    if (resetZero) setTimerLeft(0);
+    const prevId = restNotifIdRef.current;
+    restNotifIdRef.current = null;
+    if (prevId) cancelScheduledNotification(prevId);
+  }, []);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [summaryModal, setSummaryModal] = useState<{
@@ -140,8 +161,7 @@ export default function WorkoutScreen() {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     const summary = finishSessionLocal(activeSession.id);
     setActiveSession(null);
-    setTimerRunning(false);
-    setTimerLeft(0);
+    stopRestTimer(true);
     setSummaryModal(summary);
   };
 
@@ -164,8 +184,7 @@ export default function WorkoutScreen() {
       restS: restSeconds,
     });
     setActiveSession(updated);
-    setTimerLeft(restSeconds);
-    setTimerRunning(true);
+    startRestTimer(restSeconds);
   };
 
   const handleGeneratePlan = () => {
@@ -248,18 +267,18 @@ export default function WorkoutScreen() {
                   <Pressable
                     onPress={() => {
                       Haptics.selectionAsync().catch(() => {});
-                      if (timerLeft === 0) setTimerLeft(restSeconds);
-                      setTimerRunning((r) => !r);
+                      if (timerRunning) {
+                        stopRestTimer(false);
+                      } else {
+                        startRestTimer(timerLeft > 0 ? timerLeft : restSeconds);
+                      }
                     }}
                     style={styles.secondaryPill}
                   >
                     <Text style={styles.secondaryPillText}>{timerRunning ? 'Pause' : 'Start'}</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => {
-                      setTimerRunning(false);
-                      setTimerLeft(0);
-                    }}
+                    onPress={() => stopRestTimer(true)}
                     style={styles.secondaryPill}
                   >
                     <Text style={styles.secondaryPillText}>Reset</Text>
@@ -273,8 +292,7 @@ export default function WorkoutScreen() {
                     onPress={() => {
                       Haptics.selectionAsync().catch(() => {});
                       setRestSeconds(sec);
-                      setTimerLeft(sec);
-                      setTimerRunning(true);
+                      startRestTimer(sec);
                     }}
                     style={[styles.presetBtn, restSeconds === sec && styles.presetBtnActive]}
                   >

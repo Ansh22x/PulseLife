@@ -10,7 +10,7 @@ Columns: `screen | web element | native replacement | status`
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
 | Global Shell | Top sticky header (`PulseLife` icon + title + status dot) | Native Expo Router stack/tab header with safe-area top inset (`useSafeAreaInsets`) | done |
-| Global Shell | Header `24/7 Reminders` toggle button (`handleToggleDailyReminders`) | Header icon button wired to `expo-notifications` permission + schedule state | pending |
+| Global Shell | Header `24/7 Reminders` toggle button (`handleToggleDailyReminders`) | Header icon button wired to `expo-notifications` permission + schedule state | done |
 | Global Shell | Header `Milestones` diagnostic drawer toggle (`showMilestoneBar`) | Dev-only diagnostics toggle (`__DEV__` or Profile settings sheet) | done |
 | Global Shell | Fixed bottom navigation bar (`Today`, `Nutrition`, `Workout`, `Progress`, `Profile`) | Expo Router `<Tabs>` (`(tabs)/index`, `nutrition`, `workout`, `progress`, `profile`) with native tab bar & haptics | done |
 | Global Shell | Auth gate (currently `getSessionUser` header/demo fallback on web) | Serverless local Name & Profile creator (`(onboarding)/create-profile` + `expo-sqlite` `local_profile` gate) | done |
@@ -64,7 +64,7 @@ Columns: `screen | web element | native replacement | status`
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
 | AI Meal Snap (M4) | Mode toggle (`Photo Snap` vs `Describe Text`) | Text parser active in Phase 3 (`expo-image-picker` vision capture follows in Phase 4) | done |
-| AI Meal Snap (M4) | Photo upload / camera input & sample trigger (`runAnalyze()`) | Deferred to Phase 4 (`expo-image-picker` + `expo-image-manipulator`) | pending |
+| AI Meal Snap (M4) | Photo upload / camera input & sample trigger (`runAnalyze()`) | `expo-image-picker` + `expo-image-manipulator` photo capture & resize | done |
 | AI Meal Snap (M4) | Text description input + `Analyze` button (`runAnalyze('text')`) | `TextInput` + `Pressable` offline/deterministic meal analyzer | done |
 | AI Meal Snap (M4) | Target meal slot selector (`breakfast`, `lunch`, `snack`, `dinner`) | Synced with Nutrition slot segmented control | done |
 | AI Meal Snap (M4) | Candidate review list: `<0.7` confidence gate checkbox (`handleToggleConfirmCandidate`) | Native `Switch` confirmation gate blocking commit until confirmed | done |
@@ -77,14 +77,14 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Workout (Hub) | Segmented sub-nav (`Active Session`, `Routines & Plans`) | Native segmented control | pending |
-| Active Session (M6) | Session Banner (`Start Workout` / `Finish Workout` buttons) | Native header banner + `Pressable` start/finish + completion summary `Modal` | pending |
-| Active Session (M6) | Rest Timer card (`60s`, `90s`, `120s`, `180s` presets, `Play/Pause`, `Reset`) | Native countdown timer + `expo-notifications` scheduled local alert + `expo-haptics` timer pattern | pending |
-| Active Session (M6) | Exercise Library panel (search input, muscle group filter pills, 12-exercise list) | `TextInput` + horizontal `ScrollView` filter pills + `FlatList` exercises | pending |
-| Active Session (M6) | Plate Calculator card (`plateBarKg` 20kg / 15kg toggle + greedy plate breakdown) | Native bottom sheet (`@gorhom/bottom-sheet`) triggered from lift card, using `packages/domain` `calculatePlates` | pending |
-| Active Session (M6) | Selected Exercise header + `History` modal button (`setIsHistoryOpen(true)`) | Native exercise header + `Modal` (`pageSheet`) showing past sessions & e1RM progression | pending |
-| Active Session (M6) | Set Logger inputs (`Weight kg`, `Reps`, `RPE`, `Rest s`) + Ghost values + `Log Set` button | `TextInput` (`keyboardType="decimal-pad"` / `"number-pad"`), ghost placeholders, `Pressable` Log Set + `expo-haptics` | pending |
-| Active Session (M6) | Session Summary Modal (`totalVolumeKg`, `completedSets`, `durationMin`, `Back to Dashboard`) | Native `Modal` summary sheet + `router.replace('/')` | pending |
+| Workout (Hub) | Segmented sub-nav (`Active Session`, `Routines & Plans`) | Native segmented control | done |
+| Active Session (M6) | Session Banner (`Start Workout` / `Finish Workout` buttons) | Native header banner + `Pressable` start/finish + completion summary `Modal` | done |
+| Active Session (M6) | Rest Timer card (`60s`, `90s`, `120s`, `180s` presets, `Play/Pause`, `Reset`) | Native countdown timer + `expo-notifications` scheduled local alert + `expo-haptics` timer pattern | done |
+| Active Session (M6) | Exercise Library panel (search input, muscle group filter pills, 12-exercise list) | `TextInput` + horizontal `ScrollView` filter pills + `FlatList` exercises | done |
+| Active Session (M6) | Plate Calculator card (`plateBarKg` 20kg / 15kg toggle + greedy plate breakdown) | Native bottom sheet (`@gorhom/bottom-sheet`) triggered from lift card, using `packages/domain` `calculatePlates` | done |
+| Active Session (M6) | Selected Exercise header + `History` modal button (`setIsHistoryOpen(true)`) | Native exercise header + `Modal` (`pageSheet`) showing past sessions & e1RM progression | done |
+| Active Session (M6) | Set Logger inputs (`Weight kg`, `Reps`, `RPE`, `Rest s`) + Ghost values + `Log Set` button | `TextInput` (`keyboardType="decimal-pad"` / `"number-pad"`), ghost placeholders, `Pressable` Log Set + `expo-haptics` | done |
+| Active Session (M6) | Session Summary Modal (`totalVolumeKg`, `completedSets`, `durationMin`, `Back to Dashboard`) | Native `Modal` summary sheet + `router.replace('/')` | done |
 
 ---
 
@@ -92,11 +92,11 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Routines & Plans (M7) | Plan Toast banner (dismiss `X`) | Native toast / inline alert banner | pending |
-| Routines & Plans (M7) | Active Plan summary + Weekly Volume Landmarks (10–20 sets muscle bars) | Native volume progress bars (`packages/ui-tokens`) | pending |
-| Routines & Plans (M7) | Structured Training Days cards (day index, exercises, `orderIndex+1` badge, `targetSets × repLow-repHigh`, `Compound` badge, `Start Exercise` tap) | `FlatList` day cards + `Pressable` exercise jump to Active Session | pending |
-| Routines & Plans (M7) | AI Split Generator form: Goal (`lose`, `maintain`, `gain`), Days/Week (`3–6`), Experience (`beginner`, `intermediate`, `advanced`), Equipment input, `Generate` button | Native segmented selectors + `TextInput` + `Pressable` calling existing planner service/endpoint | pending |
-| Routines & Plans (M7) | Saved Plans list + `Activate` button (`handleActivatePlan`) | `FlatList` of saved plans + `Pressable` Activate with haptic confirmation | pending |
+| Routines & Plans (M7) | Plan Toast banner (dismiss `X`) | Native toast / inline alert banner | done |
+| Routines & Plans (M7) | Active Plan summary + Weekly Volume Landmarks (10–20 sets muscle bars) | Native volume progress bars (`packages/ui-tokens`) | done |
+| Routines & Plans (M7) | Structured Training Days cards (day index, exercises, `orderIndex+1` badge, `targetSets × repLow-repHigh`, `Compound` badge, `Start Exercise` tap) | `FlatList` day cards + `Pressable` exercise jump to Active Session | done |
+| Routines & Plans (M7) | AI Split Generator form: Goal (`lose`, `maintain`, `gain`), Days/Week (`3–6`), Experience (`beginner`, `intermediate`, `advanced`), Equipment input, `Generate` button | Native segmented selectors + `TextInput` + `Pressable` calling existing planner service/endpoint | done |
+| Routines & Plans (M7) | Saved Plans list + `Activate` button (`handleActivatePlan`) | `FlatList` of saved plans + `Pressable` Activate with haptic confirmation | done |
 
 ---
 
@@ -104,12 +104,12 @@ Columns: `screen | web element | native replacement | status`
 
 | screen | web element | native replacement | status |
 | :--- | :--- | :--- | :--- |
-| Progress (M5) | Target Adjustment Toast with `Undo` button (`handleUndoAdjustment`) | Native banner with `Undo` `Pressable` | pending |
-| Progress (M5) | 4 Stat Cards (`Latest Scale Weight`, `7-Day Trend (EMA)`, `Weekly Rate`, `Goal vs Target Rate`) | 2x2 native grid cards using `packages/ui-tokens` | pending |
-| Progress (M5) | Auto-Adjust Recommendation Banner (`Apply ±125 kcal` / `Test -125 kcal`) | Native alert card + `Pressable` apply/undo | pending |
-| Progress (M5) | Interactive SVG EMA Line Chart with raw dots & `±0.4 kg` shaded band | `victory-native` + `@shopify/react-native-skia` line chart with shaded confidence band region | pending |
-| Progress (M5) | Log Scale Weight form (`kg`, `date`, `note` inputs + submit) | `TextInput` (`keyboardType="decimal-pad"`), `DateTimePicker`, note `TextInput`, `Pressable` submit | pending |
-| Progress (M5) | Weight History list + `Delete` button (`handleDeleteWeightEntry`) | `FlatList` + `Swipeable` delete with `expo-haptics` | pending |
+| Progress (M5) | Target Adjustment Toast with `Undo` button (`handleUndoAdjustment`) | Native banner with `Undo` `Pressable` | done |
+| Progress (M5) | 4 Stat Cards (`Latest Scale Weight`, `7-Day Trend (EMA)`, `Weekly Rate`, `Goal vs Target Rate`) | 2x2 native grid cards using `packages/ui-tokens` | done |
+| Progress (M5) | Auto-Adjust Recommendation Banner (`Apply ±125 kcal` / `Test -125 kcal`) | Native alert card + `Pressable` apply/undo | done |
+| Progress (M5) | Interactive SVG EMA Line Chart with raw dots & `±0.4 kg` shaded band | `@shopify/react-native-skia` line chart with shaded confidence band region | done |
+| Progress (M5) | Log Scale Weight form (`kg`, `date`, `note` inputs + submit) | `TextInput` (`keyboardType="decimal-pad"`), `DateTimePicker`, note `TextInput`, `Pressable` submit | done |
+| Progress (M5) | Weight History list + `Delete` button (`handleDeleteWeightEntry`) | `FlatList` + `Swipeable` delete with `expo-haptics` | done |
 
 ---
 

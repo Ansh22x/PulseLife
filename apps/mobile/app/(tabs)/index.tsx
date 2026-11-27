@@ -13,6 +13,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { useNetworkState } from 'expo-network';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { macroSplit, mifflinStJeor, targetKcal, tdee } from '@pulselife/domain';
 import { CalorieDonut } from '../../components/CalorieDonut';
@@ -30,10 +31,14 @@ import {
 } from '../../lib/sqlite';
 import { getActivePlanLocal, getWeightTrendLocal } from '../../lib/sqlite-fitness';
 import { useProfile } from '../../lib/profile-context';
+import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
 
 export default function TodayScreen() {
   const router = useRouter();
   const { profile } = useProfile();
+  const networkState = useNetworkState();
+  const isOnline = networkState.isConnected !== false && networkState.isInternetReachable !== false;
+  const [remindersOn, setRemindersOn] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateStr());
   const [newTodoInput, setNewTodoInput] = useState('');
 
@@ -64,6 +69,16 @@ export default function TodayScreen() {
   const fatG = mealTotals.fat_g;
   const latestWeightKg = weightSummary.currentWeight;
   const emaWeightKg = weightSummary.currentEma;
+
+  useEffect(() => {
+    getDailyRemindersEnabled().then(setRemindersOn);
+  }, []);
+
+  const handleToggleReminders = async () => {
+    Haptics.selectionAsync().catch(() => {});
+    const next = await toggleDailyReminders(!remindersOn);
+    setRemindersOn(next);
+  };
 
   // Re-read local SQLite synchronously whenever selectedDate changes or screen focuses
   useEffect(() => {
@@ -119,6 +134,29 @@ export default function TodayScreen() {
         style={{ flex: 1 }}
       >
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          {/* Status & Reminders Bar */}
+          <View style={styles.statusRow}>
+            <View style={styles.statusChip}>
+              <View style={[styles.statusDot, { backgroundColor: isOnline ? '#10B981' : '#F59E0B' }]} />
+              <Text style={styles.statusText}>
+                {isOnline ? 'Online' : 'Offline'} · {pendingSync} queued
+              </Text>
+            </View>
+            <Pressable
+              onPress={handleToggleReminders}
+              style={[styles.reminderPill, remindersOn && styles.reminderPillActive]}
+            >
+              <Ionicons
+                name={remindersOn ? 'notifications' : 'notifications-outline'}
+                size={14}
+                color={remindersOn ? colors.surface : colors.slate.secondary}
+              />
+              <Text style={[styles.reminderText, remindersOn && { color: colors.surface }]}>
+                {remindersOn ? 'Reminders On' : 'Reminders Off'}
+              </Text>
+            </Pressable>
+          </View>
+
           {/* Date Switcher Header */}
           <View style={styles.dateCard}>
             <Pressable
@@ -693,4 +731,39 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.slate.primary,
   },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  statusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  statusText: { fontSize: 11, fontWeight: '700', color: colors.slate.secondary },
+  reminderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  reminderPillActive: {
+    backgroundColor: colors.brand.indigo,
+    borderColor: colors.brand.indigo,
+  },
+  reminderText: { fontSize: 11, fontWeight: '800', color: colors.slate.secondary },
 });
