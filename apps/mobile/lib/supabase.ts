@@ -17,9 +17,15 @@ const ExpoSecureStoreAdapter: StorageAdapter = {
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
+/** false when EXPO_PUBLIC_SUPABASE_* are not set (the app is local-first and works without them). */
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+// createClient() throws on an empty URL. Expo Router evaluates every route module (including the
+// unused (auth)/sign-in screen) at startup in release builds, so a missing env var would crash
+// the whole app on launch. Fall back to inert placeholders instead.
 export const supabase = createPulseSupabaseClient({
-  url: supabaseUrl,
-  anonKey: supabaseAnonKey,
+  url: supabaseUrl || 'https://placeholder.supabase.co',
+  anonKey: supabaseAnonKey || 'placeholder-anon-key',
   storage: ExpoSecureStoreAdapter,
   autoRefreshToken: true,
   persistSession: true,

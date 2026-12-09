@@ -4,7 +4,6 @@ import {
   Image,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
@@ -12,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -28,7 +28,8 @@ const NativeSegmentedControl = SegmentedControl as unknown as React.ComponentTyp
   onChange: (event: { nativeEvent: { selectedSegmentIndex: number } }) => void;
 }>;
 import { colors, radii } from '@pulselife/ui-tokens';
-import { itemMacros, macroSplit, mifflinStJeor, targetKcal, tdee } from '@pulselife/domain';
+import { itemMacros } from '@pulselife/domain';
+import { computeTargets, parseDecimal } from '../../lib/targets';
 import { formatReadableDate, getTodayDateStr, shiftDateStr } from '../../lib/date';
 import { useProfile } from '../../lib/profile-context';
 import {
@@ -48,7 +49,7 @@ import {
 
 const SLOTS: MealSlot[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 const SLOT_LABELS = ['Breakfast', 'Lunch', 'Snack', 'Dinner'];
-const SUB_TABS = ['Food Diary', 'Search & Barcode', 'AI Meal Snap'];
+const SUB_TABS = ['Food Diary', 'Search & Barcode', 'Meal Snap'];
 
 export default function NutritionScreen() {
   const { profile } = useProfile();
@@ -68,17 +69,17 @@ export default function NutritionScreen() {
 
   // Target calculations from local profile
   const targets = useMemo(() => {
-    const w = profile?.weightKg ?? 78;
-    const h = profile?.heightCm ?? 175;
-    const a = profile?.age ?? 26;
-    const s = profile?.sex ?? 'male';
-    const g = profile?.goal ?? 'lose';
-    const act = profile?.activityFactor ?? 1.55;
-    const bmr = mifflinStJeor(w, h, a, s);
-    const td = tdee(bmr, act);
-    const kcal = targetKcal(td, g, bmr, s);
-    const macros = macroSplit(kcal, w, g);
-    return macros;
+    return computeTargets(
+      {
+        weightKg: profile?.weightKg ?? 78,
+        heightCm: profile?.heightCm ?? 175,
+        age: profile?.age ?? 26,
+        sex: profile?.sex ?? 'male',
+        goal: profile?.goal ?? 'lose',
+        activityFactor: profile?.activityFactor ?? 1.55,
+      },
+      profile?.kcalAdjustment ?? 0
+    ).macros;
   }, [profile]);
 
   // ── Add Meal Modal State (M3) ──
@@ -95,8 +96,8 @@ export default function NutritionScreen() {
   const [customFatStr, setCustomFatStr] = useState('3.6');
 
   // ── M2 Search & Barcode State ──
-  const [m2Query, setM2Query] = useState('chicken');
-  const [barcodeInput, setBarcodeInput] = useState('011110000001');
+  const [m2Query, setM2Query] = useState('');
+  const [barcodeInput, setBarcodeInput] = useState('');
   const [barcodeResult, setBarcodeResult] = useState<LocalFood | null>(null);
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -105,7 +106,7 @@ export default function NutritionScreen() {
   const [scannedLock, setScannedLock] = useState(false);
 
   // ── M4 AI Meal Snap State ──
-  const [snapText, setSnapText] = useState('200g chicken breast, jasmine rice');
+  const [snapText, setSnapText] = useState('');
   const [snapPhotoUri, setSnapPhotoUri] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<OfflineSnapCandidate[]>([]);
 
@@ -113,15 +114,15 @@ export default function NutritionScreen() {
   const m2SearchResults = useMemo(() => searchFoodsLocal(m2Query), [m2Query]);
 
   const modalPreview = useMemo(() => {
-    const g = Math.max(1, Number(modalGramsStr) || 100);
+    const g = Math.max(1, parseDecimal(modalGramsStr) || 100);
     if (addModeIndex === 0 && modalSelectedFood) {
       return itemMacros(g, modalSelectedFood);
     }
-    return itemMacros(Math.max(1, Number(customGramsStr) || 100), {
-      per_100g_kcal: Number(customKcalStr) || 0,
-      per_100g_protein: Number(customProtStr) || 0,
-      per_100g_carb: Number(customCarbStr) || 0,
-      per_100g_fat: Number(customFatStr) || 0,
+    return itemMacros(Math.max(1, parseDecimal(customGramsStr) || 100), {
+      per_100g_kcal: parseDecimal(customKcalStr) || 0,
+      per_100g_protein: parseDecimal(customProtStr) || 0,
+      per_100g_carb: parseDecimal(customCarbStr) || 0,
+      per_100g_fat: parseDecimal(customFatStr) || 0,
     });
   }, [addModeIndex, modalSelectedFood, modalGramsStr, customGramsStr, customKcalStr, customProtStr, customCarbStr, customFatStr]);
 
@@ -141,7 +142,7 @@ export default function NutritionScreen() {
         Alert.alert('Select a food', 'Choose a food from the list first.');
         return;
       }
-      const g = Math.max(1, Number(modalGramsStr) || 100);
+      const g = Math.max(1, parseDecimal(modalGramsStr) || 100);
       setDayMeals(
         addMealItemLocal({
           dateStr: selectedDate,
@@ -165,11 +166,11 @@ export default function NutritionScreen() {
           dateStr: selectedDate,
           slot: activeSlot,
           name: customName.trim(),
-          grams: Math.max(1, Number(customGramsStr) || 100),
-          per_100g_kcal: Number(customKcalStr) || 0,
-          per_100g_protein: Number(customProtStr) || 0,
-          per_100g_carb: Number(customCarbStr) || 0,
-          per_100g_fat: Number(customFatStr) || 0,
+          grams: Math.max(1, parseDecimal(customGramsStr) || 100),
+          per_100g_kcal: parseDecimal(customKcalStr) || 0,
+          per_100g_protein: parseDecimal(customProtStr) || 0,
+          per_100g_carb: parseDecimal(customCarbStr) || 0,
+          per_100g_fat: parseDecimal(customFatStr) || 0,
         })
       );
       setCustomName('');
@@ -253,9 +254,13 @@ export default function NutritionScreen() {
       );
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setSnapPhotoUri(manipulated.uri);
-      // Run offline meal parser with current description (or fallback sample) so user can tune grams
-      const query = snapText.trim() || '200g chicken breast, jasmine rice';
-      setCandidates(analyzeMealTextOffline(query));
+      // The app is fully offline and has no vision model, so a photo cannot be analysed here.
+      // Keep it as a visual reference and ask the user to describe the meal.
+      setCandidates([]);
+      Alert.alert(
+        'Describe your meal',
+        "Photo recognition isn't available offline. Your photo is shown for reference. Type what's on the plate (e.g. \"150g rice, 200g chicken\") and tap Analyze."
+      );
     } catch {
       Alert.alert('Photo Error', 'Could not capture or process that image.');
     }
@@ -263,8 +268,18 @@ export default function NutritionScreen() {
 
   const handleAnalyzeSnap = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const res = analyzeMealTextOffline(snapText);
-    setCandidates(res);
+    if (!snapText.trim()) {
+      Alert.alert('Describe your meal', 'Type what you ate, e.g. "150g rice, 200g chicken breast".');
+      return;
+    }
+    const { candidates: found, unmatched } = analyzeMealTextOffline(snapText);
+    setCandidates(found);
+    if (unmatched.length > 0) {
+      Alert.alert(
+        found.length > 0 ? 'Some items not found' : 'No matches found',
+        `Couldn't find: ${unmatched.join(', ')}.\nUse Search or the Custom Food builder to log ${unmatched.length > 1 ? 'them' : 'it'}.`
+      );
+    }
   };
 
   const unconfirmedCount = candidates.filter((c) => c.confidence < 0.7 && !c.confirmed).length;
@@ -294,7 +309,7 @@ export default function NutritionScreen() {
   const activeSlotData = dayMeals.slots[activeSlot];
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['left', 'right']} style={styles.safeArea}>
       {/* Top Sub-Navigation Segmented Control */}
       <View style={styles.topSegmentWrap}>
         <NativeSegmentedControl
@@ -471,12 +486,12 @@ export default function NutritionScreen() {
           </>
         )}
 
-        {/* ── SUB-TAB 2: AI MEAL SNAP PHOTO & TEXT (M4) ── */}
+        {/* ── SUB-TAB 2: MEAL SNAP (text-matched, offline) (M4) ── */}
         {subTabIndex === 2 && (
           <View style={styles.card}>
-            <Text style={styles.kicker}>MEAL SNAP PHOTO & 0.7 CONFIDENCE GATE</Text>
+            <Text style={styles.kicker}>MEAL SNAP · 0.7 CONFIDENCE GATE</Text>
             <Text style={styles.subHint}>
-              Snap a meal photo or describe your meal. Items without explicit gram weights trigger the &lt;0.7 confidence gate.
+              Describe your meal and PulseLife matches it to the local food database (photos are kept for reference only; there is no photo recognition offline). Items without a gram weight need your confirmation.
             </Text>
             <View style={styles.rowGap}>
               <Pressable onPress={() => handlePickSnapPhoto(true)} style={[styles.scanPill, { flex: 1, justifyContent: 'center', paddingVertical: 10 }]}>

@@ -49,6 +49,10 @@ export interface LocalProfile {
   sex: Sex;
   goal: Goal;
   activityFactor: number;
+  /** Adaptive calorie adjustment (kcal/day) applied on top of the computed target. */
+  kcalAdjustment: number;
+  /** YYYY-MM-DD the adjustment was last applied (drives the 14-day cooldown), or null. */
+  kcalAdjustedOn: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -91,6 +95,8 @@ export function ensureSqliteSchema() {
       sex TEXT NOT NULL,
       goal TEXT NOT NULL,
       activity_factor REAL NOT NULL,
+      kcal_adjustment REAL NOT NULL DEFAULT 0,
+      kcal_adjusted_on TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -146,6 +152,14 @@ export function ensureSqliteSchema() {
       synced_at TEXT
     );
   `);
+  // Migration for installs created before kcal_adjustment existed.
+  const cols = db.getAllSync<{ name: string }>(`PRAGMA table_info(local_profile)`);
+  if (!cols.some((c) => c.name === 'kcal_adjustment')) {
+    db.execSync(`ALTER TABLE local_profile ADD COLUMN kcal_adjustment REAL NOT NULL DEFAULT 0`);
+  }
+  if (!cols.some((c) => c.name === 'kcal_adjusted_on')) {
+    db.execSync(`ALTER TABLE local_profile ADD COLUMN kcal_adjusted_on TEXT`);
+  }
   initialized = true;
 }
 
@@ -164,6 +178,8 @@ export function getLocalProfile(): LocalProfile | null {
     sex: string;
     goal: string;
     activity_factor: number;
+    kcal_adjustment: number | null;
+    kcal_adjusted_on: string | null;
     created_at: string;
     updated_at: string;
   }>(`SELECT * FROM local_profile WHERE id = 'local_user' LIMIT 1`);
@@ -178,6 +194,8 @@ export function getLocalProfile(): LocalProfile | null {
     sex: (row.sex === 'female' ? 'female' : 'male') as Sex,
     goal: (row.goal === 'maintain' || row.goal === 'gain' ? row.goal : 'lose') as Goal,
     activityFactor: Number(row.activity_factor),
+    kcalAdjustment: Number(row.kcal_adjustment ?? 0),
+    kcalAdjustedOn: row.kcal_adjusted_on ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -191,14 +209,18 @@ export function saveLocalProfile(input: {
   sex: Sex;
   goal: Goal;
   activityFactor: number;
+  /** Omit to keep the currently stored adjustment. */
+  kcalAdjustment?: number;
+  /** Omit to keep the stored value; pass null to clear it. */
+  kcalAdjustedOn?: string | null;
 }): LocalProfile {
   ensureSqliteSchema();
   const now = new Date().toISOString();
   const existing = getLocalProfile();
   const createdAt = existing?.createdAt ?? now;
   db.runSync(
-    `INSERT OR REPLACE INTO local_profile (id, name, weight_kg, height_cm, age, sex, goal, activity_factor, created_at, updated_at)
-     VALUES ('local_user', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO local_profile (id, name, weight_kg, height_cm, age, sex, goal, activity_factor, kcal_adjustment, kcal_adjusted_on, created_at, updated_at)
+     VALUES ('local_user', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.name.trim(),
       input.weightKg,
@@ -207,6 +229,8 @@ export function saveLocalProfile(input: {
       input.sex,
       input.goal,
       input.activityFactor,
+      input.kcalAdjustment ?? existing?.kcalAdjustment ?? 0,
+      input.kcalAdjustedOn === undefined ? existing?.kcalAdjustedOn ?? null : input.kcalAdjustedOn,
       createdAt,
       now,
     ]
@@ -217,6 +241,17 @@ export function saveLocalProfile(input: {
 export function clearLocalProfile() {
   ensureSqliteSchema();
   db.runSync(`DELETE FROM local_profile WHERE id = 'local_user'`);
+}
+
+/** Deletes everything the user logged (not the seeded food catalog). Used by "Reset". */
+export function clearUserDataLocal() {
+  ensureSqliteSchema();
+  db.execSync(`
+    DELETE FROM local_water_entries;
+    DELETE FROM local_todos;
+    DELETE FROM local_meal_items;
+    DELETE FROM sync_queue;
+  `);
 }
 
 function enqueueSync(entityType: 'water' | 'todo_add' | 'todo_check', op: string, payload: unknown) {
@@ -419,9 +454,17 @@ export function searchFoodsLocal(query: string): LocalFood[] {
 
 export function lookupBarcodeLocal(barcode: string): LocalFood | null {
   ensureFoodsSeeded();
-  const code = barcode.trim();
+  const code = barcode.replace(/\D/g, '');
   if (!code) return null;
-  return db.getFirstSync<LocalFood>(`SELECT * FROM local_foods WHERE barcode = ? LIMIT 1`, [code]) ?? null;
+  // Scanners disagree on formatting: iOS reports UPC-A as EAN-13 with a leading 0, Android as 12 digits.
+  const candidates = new Set<string>([code]);
+  if (code.length === 13 && code.startsWith('0')) candidates.add(code.slice(1));
+  if (code.length === 12) candidates.add(`0${code}`);
+  for (const c of candidates) {
+    const hit = db.getFirstSync<LocalFood>(`SELECT * FROM local_foods WHERE barcode = ? LIMIT 1`, [c]);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function getDayMealsLocal(dateStr: string): LocalDayMeals {
@@ -534,33 +577,70 @@ export interface OfflineSnapCandidate {
   food: LocalFood;
 }
 
-export function analyzeMealTextOffline(query: string): OfflineSnapCandidate[] {
+export interface OfflineSnapResult {
+  candidates: OfflineSnapCandidate[];
+  /** Parts of the description that matched nothing in the food database. */
+  unmatched: string[];
+}
+
+const SNAP_STOPWORDS = new Set([
+  'the', 'with', 'and', 'some', 'of', 'a', 'an', 'cooked', 'fresh', 'plain', 'big', 'small', 'large', 'cup', 'cups',
+  'grams', 'gram', 'bowl', 'plate', 'piece', 'pieces', 'slice', 'slices',
+]);
+
+/**
+ * Text-only, offline meal parser: splits "200g chicken breast, rice + broccoli" into parts and
+ * matches each to the local food DB by word overlap. It does NOT look at photos.
+ * Parts with no match are returned in `unmatched` instead of being silently mapped to a random food.
+ */
+export function analyzeMealTextOffline(query: string): OfflineSnapResult {
   ensureFoodsSeeded();
   const parts = query
-    .split(/,|and|\+/i)
+    .split(/,|\band\b|\+|&|\n/i)
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 6);
 
-  const allFoods = searchFoodsLocal('');
-  return parts.map((part, idx) => {
-    const lower = part.toLowerCase();
-    const gramMatch = lower.match(/(\d+)\s*g\b/);
-    const grams = gramMatch ? Math.max(10, Number(gramMatch[1])) : 120;
-    const matched =
-      allFoods.find((f) =>
-        lower.split(/\s+/).some((w) => w.length > 2 && f.name.toLowerCase().includes(w))
-      ) ?? allFoods[idx % allFoods.length];
+  const allFoods = db.getAllSync<LocalFood>(`SELECT * FROM local_foods`);
+  const candidates: OfflineSnapCandidate[] = [];
+  const unmatched: string[] = [];
 
-    // If user didn't specify explicit grams, simulate < 0.7 confidence gate for portion confirmation
-    const confidence = gramMatch ? 0.92 : 0.62;
-    return {
+  parts.forEach((part, idx) => {
+    const lower = part.toLowerCase();
+    const gramMatch = lower.match(/(\d+(?:\.\d+)?)\s*g(?:rams?)?\b/);
+    const grams = gramMatch ? Math.min(2000, Math.max(10, Number(gramMatch[1]))) : 120;
+    const words = lower
+      .replace(/\d+(?:\.\d+)?\s*g(?:rams?)?\b/g, ' ')
+      .split(/[^a-z]+/)
+      .filter((w) => w.length > 2 && !SNAP_STOPWORDS.has(w));
+
+    let best: LocalFood | null = null;
+    let bestScore = 0;
+    for (const f of allFoods) {
+      const name = f.name.toLowerCase();
+      const score = words.reduce((acc, w) => acc + (name.includes(w) ? 1 : 0), 0);
+      if (score > bestScore || (score === bestScore && score > 0 && best && f.name.length < best.name.length)) {
+        best = f;
+        bestScore = score;
+      }
+    }
+
+    if (!best || bestScore === 0) {
+      unmatched.push(part);
+      return;
+    }
+    // Confidence gate: explicit grams + every word matched = high; otherwise ask the user to confirm.
+    const coverage = words.length ? bestScore / words.length : 0;
+    const confidence = gramMatch && coverage >= 0.5 ? 0.92 : 0.62;
+    candidates.push({
       id: makeId(`cand_${idx}`),
       ai_name: part,
       grams,
       confidence,
       confirmed: confidence >= 0.7,
-      food: matched,
-    };
+      food: best,
+    });
   });
+
+  return { candidates, unmatched };
 }

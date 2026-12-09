@@ -2,21 +2,22 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
 import { colors, radii } from '@pulselife/ui-tokens';
-import { getTodayDateStr } from '../../lib/date';
+import { getTodayDateStr, shiftDateStr } from '../../lib/date';
 import { useProfile } from '../../lib/profile-context';
+import { computeTargets, LIMITS, parseDecimal } from '../../lib/targets';
 import {
   deleteWeightLocal,
   getWeightTrendLocal,
@@ -27,51 +28,61 @@ import {
 export default function ProgressScreen() {
   const { profile, saveProfile } = useProfile();
   const goal = profile?.goal ?? 'lose';
-  const [trend, setTrend] = useState<LocalWeightTrend>(() => getWeightTrendLocal(goal));
-  const [kgInput, setKgInput] = useState(() => String(getWeightTrendLocal(goal).currentWeight));
-  const [noteInput, setNoteInput] = useState('Morning fasted');
+  const fallbackKg = profile?.weightKg ?? 0;
+  const [trend, setTrend] = useState<LocalWeightTrend>(() => getWeightTrendLocal(goal, fallbackKg));
+  const [kgInput, setKgInput] = useState(() => {
+    const w = getWeightTrendLocal(goal, fallbackKg).currentWeight;
+    return w > 0 ? String(w) : '';
+  });
+  const [noteInput, setNoteInput] = useState('');
   const [adjustBanner, setAdjustBanner] = useState<string | null>(null);
-  const [undoGoal, setUndoGoal] = useState<typeof goal | null>(null);
+  // Previous values restored by "Undo"
+  const [undoState, setUndoState] = useState<{ adjustment: number; adjustedOn: string | null } | null>(null);
 
   useFocusEffect(
     useCallback(() => {
-      setTrend(getWeightTrendLocal(goal));
-    }, [goal])
+      setTrend(getWeightTrendLocal(goal, fallbackKg));
+    }, [goal, fallbackKg])
   );
 
   const handleLogWeight = () => {
-    const kg = Number(kgInput);
-    if (!kg || kg <= 0) {
-      Alert.alert('Invalid weight', 'Enter a positive weight in kg.');
+    const kg = parseDecimal(kgInput);
+    if (!Number.isFinite(kg) || kg < LIMITS.weightKg.min || kg > LIMITS.weightKg.max) {
+      Alert.alert('Invalid weight', `Enter a weight between ${LIMITS.weightKg.min} and ${LIMITS.weightKg.max} kg.`);
       return;
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    const updated = logWeightLocal({ kg, loggedAt: getTodayDateStr(), note: noteInput }, goal);
-    setTrend(updated);
+    // One weigh-in per day: logging again today replaces today's entry.
+    setTrend(logWeightLocal({ kg, loggedAt: getTodayDateStr(), note: noteInput }, goal, fallbackKg));
   };
 
   const handleDelete = (id: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    setTrend(deleteWeightLocal(id, goal));
+    setTrend(deleteWeightLocal(id, goal, fallbackKg));
   };
 
+  // 14-day cooldown after an adjustment: the EMA lags, so re-offering immediately would stack changes.
+  const today = getTodayDateStr();
+  const cooldownOver = !profile?.kcalAdjustedOn || profile.kcalAdjustedOn <= shiftDateStr(today, -14);
+  const canAdjust = trend.adjustment.recommended && cooldownOver;
+
   const handleApplyAdjust = (deltaKcal: number) => {
+    if (!profile) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    if (profile) {
-      setUndoGoal(profile.goal);
-      // Reflect adjustment in user's local profile feedback banner
-      saveProfile({ ...profile });
-    }
-    setAdjustBanner(`Applied ${deltaKcal > 0 ? '+' : ''}${deltaKcal} kcal target adjustment.`);
+    const nextAdjustment = Math.max(-500, Math.min(500, profile.kcalAdjustment + deltaKcal));
+    setUndoState({ adjustment: profile.kcalAdjustment, adjustedOn: profile.kcalAdjustedOn });
+    const saved = saveProfile({ ...profile, kcalAdjustment: nextAdjustment, kcalAdjustedOn: today });
+    const newTarget = computeTargets(saved, saved.kcalAdjustment).target;
+    setAdjustBanner(`Daily target adjusted ${deltaKcal > 0 ? '+' : ''}${deltaKcal} kcal → ${newTarget} kcal.`);
   };
 
   const handleUndoAdjust = () => {
     Haptics.selectionAsync().catch(() => {});
-    if (profile && undoGoal) {
-      saveProfile({ ...profile, goal: undoGoal });
+    if (profile && undoState) {
+      saveProfile({ ...profile, kcalAdjustment: undoState.adjustment, kcalAdjustedOn: undoState.adjustedOn });
     }
     setAdjustBanner(null);
-    setUndoGoal(null);
+    setUndoState(null);
   };
 
   // Skia EMA Chart paths with ±0.4kg shaded confidence band
@@ -118,18 +129,18 @@ export default function ProgressScreen() {
   }, [trend]);
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['left', 'right']} style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* 2x2 Stat Cards */}
         <View style={styles.gridRow}>
           <View style={styles.statCard}>
             <Text style={styles.kicker}>LATEST WEIGHT</Text>
-            <Text style={styles.statBig}>{trend.currentWeight.toFixed(1)} kg</Text>
+            <Text style={styles.statBig}>{trend.currentWeight > 0 ? `${trend.currentWeight.toFixed(1)} kg` : '—'}</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: colors.macro.caloriesBg }]}>
-            <Text style={styles.kicker}>7-DAY EMA</Text>
+            <Text style={styles.kicker}>TREND (EMA)</Text>
             <Text style={[styles.statBig, { color: colors.brand.indigo }]}>
-              {trend.currentEma.toFixed(1)} kg
+              {trend.currentEma > 0 ? `${trend.currentEma.toFixed(1)} kg` : '—'}
             </Text>
           </View>
         </View>
@@ -161,17 +172,21 @@ export default function ProgressScreen() {
         ) : (
           <View style={styles.card}>
             <Text style={styles.kicker}>ADAPTIVE CALORIE ENGINE</Text>
-            <Text style={styles.metaText}>{trend.adjustment.reason}</Text>
-            <Pressable
-              onPress={() => handleApplyAdjust(trend.adjustment.recommended ? trend.adjustment.adjustmentKcal : -125)}
-              style={styles.secondaryPill}
-            >
-              <Text style={styles.secondaryPillText}>
-                {trend.adjustment.recommended
-                  ? `Apply ${trend.adjustment.adjustmentKcal} kcal Adjustment`
-                  : 'Test -125 kcal Adjustment'}
-              </Text>
-            </Pressable>
+            <Text style={styles.metaText}>
+              {trend.adjustment.recommended && !cooldownOver
+                ? 'Target was adjusted recently. Keep logging; the next review is 14 days after the last change.'
+                : trend.adjustment.reason}
+            </Text>
+            {canAdjust && (
+              <Pressable
+                onPress={() => handleApplyAdjust(trend.adjustment.adjustmentKcal)}
+                style={styles.secondaryPill}
+              >
+                <Text style={styles.secondaryPillText}>
+                  {`Apply ${trend.adjustment.adjustmentKcal > 0 ? '+' : ''}${trend.adjustment.adjustmentKcal} kcal Adjustment`}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -224,7 +239,7 @@ export default function ProgressScreen() {
         <View style={styles.card}>
           <Text style={styles.kicker}>WEIGH-IN HISTORY ({trend.entries.length})</Text>
           <View style={{ gap: 8 }}>
-            {trend.entries.slice(0, 12).map((entry) => (
+            {trend.entries.slice(0, 30).map((entry) => (
               <Swipeable
                 key={entry.id}
                 renderRightActions={() => (

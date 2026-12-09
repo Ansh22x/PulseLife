@@ -40,6 +40,32 @@ export function weeklyRate(emaSeries: number[]): number {
 }
 
 /**
+ * Date-aware weekly rate of change (kg/week).
+ * Unlike weeklyRate(), this does not assume one entry per day: it compares the latest point with the
+ * most recent point that is at least 7 days older (or the first point if the history is shorter) and
+ * scales by the real number of days between them. Returns 0 when the span is under 3 days, because a
+ * rate extrapolated from a couple of days is mostly noise.
+ * Dates are 'YYYY-MM-DD'.
+ */
+export function weeklyRateByDate(points: Array<{ date: string; value: number }>): number {
+  if (points.length < 2) return 0;
+  const toDay = (d: string) => {
+    const [y, m, day] = d.slice(0, 10).split('-').map(Number);
+    return Date.UTC(y, (m || 1) - 1, day || 1) / 86400000;
+  };
+  const sorted = [...points].sort((a, b) => toDay(a.date) - toDay(b.date));
+  const last = sorted[sorted.length - 1];
+  const lastDay = toDay(last.date);
+  let base = sorted[0];
+  for (const p of sorted) {
+    if (toDay(p.date) <= lastDay - 7) base = p;
+  }
+  const days = lastDay - toDay(base.date);
+  if (days < 3) return 0;
+  return Math.round(((last.value - base.value) / days) * 7 * 100) / 100;
+}
+
+/**
  * Estimated 1-Rep Max (e1RM) using Epley Formula:
  * e1RM = weightKg * (1 + reps / 30)
  */

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Slot, useRouter, useSegments } from 'expo-router';
+import { Slot, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
@@ -9,8 +9,11 @@ function ProfileGate() {
   const { profile } = useProfile();
   const segments = useSegments();
   const router = useRouter();
+  const navigationState = useRootNavigationState();
 
   useEffect(() => {
+    // Navigating before the root navigator has mounted throws; wait until it is ready.
+    if (!navigationState?.key) return;
     const firstSegment = segments[0] as string | undefined;
     const inOnboarding = firstSegment === '(onboarding)';
     const inAuth = firstSegment === '(auth)';
@@ -20,7 +23,7 @@ function ProfileGate() {
     } else if (profile && (inOnboarding || inAuth)) {
       router.replace('/(tabs)');
     }
-  }, [profile, segments, router]);
+  }, [profile, segments, router, navigationState?.key]);
 
   return <Slot />;
 }

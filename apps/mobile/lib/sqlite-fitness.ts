@@ -7,7 +7,8 @@ import {
   GeneratedPlanResult,
   Goal,
   nextTargetRate,
-  weeklyRate,
+  PlannedDay,
+  weeklyRateByDate,
 } from '@pulselife/domain';
 import exercisesSeed from './exercises-seed.json';
 
@@ -60,7 +61,20 @@ export function ensureFitnessSchema() {
       note TEXT
     );
   `);
+  // Earlier builds injected 14 fake demo weigh-ins (id wt_seed_*) into every install. Remove them.
+  db.runSync(`DELETE FROM local_weight_entries WHERE id LIKE 'wt_seed_%'`);
   fitnessSchemaReady = true;
+}
+
+/** Deletes all workout, plan and weight data. Used by "Reset". */
+export function clearFitnessDataLocal() {
+  ensureFitnessSchema();
+  db.execSync(`
+    DELETE FROM local_workout_sets;
+    DELETE FROM local_workout_sessions;
+    DELETE FROM local_plans;
+    DELETE FROM local_weight_entries;
+  `);
 }
 
 function makeId(prefix: string): string {
@@ -73,14 +87,12 @@ let exercisesSeeded = false;
 export function getExercisesLocal(): ExerciseItem[] {
   ensureFitnessSchema();
   if (!exercisesSeeded) {
-    const cnt = db.getFirstSync<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM local_exercises`);
-    if (Number(cnt?.cnt ?? 0) === 0) {
-      for (const ex of exercisesSeed as any[]) {
-        db.runSync(
-          `INSERT OR IGNORE INTO local_exercises (id, name, muscle_group, is_compound, equipment) VALUES (?, ?, ?, ?, ?)`,
-          [ex.id, ex.name, ex.muscle_group, ex.is_compound ? 1 : 0, ex.equipment]
-        );
-      }
+    // INSERT OR IGNORE every launch (cheap) so exercises added in app updates reach existing installs.
+    for (const ex of exercisesSeed as any[]) {
+      db.runSync(
+        `INSERT OR IGNORE INTO local_exercises (id, name, muscle_group, is_compound, equipment) VALUES (?, ?, ?, ?, ?)`,
+        [ex.id, ex.name, ex.muscle_group, ex.is_compound ? 1 : 0, ex.equipment]
+      );
     }
     exercisesSeeded = true;
   }
@@ -200,7 +212,12 @@ export function finishSessionLocal(sessionId: string): {
     [sessionId]
   );
   const endedAt = new Date().toISOString();
-  db.runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ?`, [endedAt, sessionId]);
+  if (sets.length === 0) {
+    // Don't keep empty sessions around: they pollute history and the "next workout" rotation.
+    db.runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sessionId]);
+  } else {
+    db.runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, [endedAt, sessionId]);
+  }
 
   const totalVolumeKg = Math.round(sets.reduce((acc, s) => acc + s.weight_kg * s.reps, 0));
   const durationMin = sess
@@ -210,20 +227,25 @@ export function finishSessionLocal(sessionId: string): {
   return { totalVolumeKg, completedSets: sets.length, durationMin };
 }
 
-export function getExerciseHistoryLocal(exerciseId: string): {
+export function getExerciseHistoryLocal(
+  exerciseId: string,
+  excludeSessionId?: string | null
+): {
   ghostSets: Array<{ set_index: number; weight_kg: number; reps: number; e1rm_kg: number }>;
   bestE1rmKg: number;
   history: LocalWorkoutSet[];
 } {
   ensureFitnessSchema();
   const rows = db.getAllSync<LocalWorkoutSet>(
-    `SELECT * FROM local_workout_sets WHERE exercise_id = ? ORDER BY completed_at DESC LIMIT 20`,
+    `SELECT * FROM local_workout_sets WHERE exercise_id = ? ORDER BY completed_at DESC LIMIT 60`,
     [exerciseId]
   );
   const bestE1rmKg = rows.reduce((max, r) => (r.e1rm_kg > max ? r.e1rm_kg : max), 0);
-  const lastSessionId = rows[0]?.session_id;
+  // "Ghost" values must come from the previous session, not the one being logged right now.
+  const previousRows = excludeSessionId ? rows.filter((r) => r.session_id !== excludeSessionId) : rows;
+  const lastSessionId = previousRows[0]?.session_id;
   const ghostSets = lastSessionId
-    ? rows
+    ? previousRows
         .filter((r) => r.session_id === lastSessionId)
         .sort((a, b) => a.set_index - b.set_index)
         .map((r) => ({
@@ -233,7 +255,7 @@ export function getExerciseHistoryLocal(exerciseId: string): {
           e1rm_kg: r.e1rm_kg,
         }))
     : [];
-  return { ghostSets, bestE1rmKg, history: rows };
+  return { ghostSets, bestE1rmKg, history: rows.slice(0, 20) };
 }
 
 // ── TRAINING PLANS (M7) ──
@@ -244,7 +266,7 @@ export interface LocalPlanRecord extends GeneratedPlanResult {
   created_at: string;
 }
 
-export function getPlansLocal(): LocalPlanRecord[] {
+export function getPlansLocal(defaultGoal: Goal = 'maintain'): LocalPlanRecord[] {
   ensureFitnessSchema();
   let rows = db.getAllSync<{
     id: string;
@@ -258,7 +280,7 @@ export function getPlansLocal(): LocalPlanRecord[] {
   }>(`SELECT * FROM local_plans ORDER BY created_at DESC`);
 
   if (rows.length === 0) {
-    generatePlanLocal({ goal: 'gain', days_per_week: 4, experience: 'intermediate' });
+    generatePlanLocal({ goal: defaultGoal, days_per_week: 4, experience: 'intermediate' });
     rows = db.getAllSync(`SELECT * FROM local_plans ORDER BY created_at DESC`);
   }
 
@@ -275,9 +297,24 @@ export function getPlansLocal(): LocalPlanRecord[] {
   }));
 }
 
-export function getActivePlanLocal(): LocalPlanRecord {
-  const plans = getPlansLocal();
+export function getActivePlanLocal(defaultGoal: Goal = 'maintain'): LocalPlanRecord {
+  const plans = getPlansLocal(defaultGoal);
   return plans.find((p) => p.is_active) ?? plans[0];
+}
+
+/**
+ * Which day of the active plan is next? Rotates through the plan's days by the number of
+ * completed (non-empty) sessions, so Today no longer always shows day 1.
+ */
+export function getNextPlanDayLocal(plan: LocalPlanRecord): { index: number; day: PlannedDay | undefined } {
+  ensureFitnessSchema();
+  const row = db.getFirstSync<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt FROM local_workout_sessions s
+     WHERE s.ended_at IS NOT NULL AND EXISTS (SELECT 1 FROM local_workout_sets w WHERE w.session_id = s.id)`
+  );
+  const n = plan.days.length;
+  const index = n > 0 ? Number(row?.cnt ?? 0) % n : 0;
+  return { index, day: plan.days[index] };
 }
 
 export function generatePlanLocal(input: {
@@ -308,11 +345,11 @@ export function generatePlanLocal(input: {
   return getActivePlanLocal();
 }
 
-export function activatePlanLocal(planId: string): LocalPlanRecord[] {
+export function activatePlanLocal(planId: string, defaultGoal: Goal = 'maintain'): LocalPlanRecord[] {
   ensureFitnessSchema();
   db.runSync(`UPDATE local_plans SET is_active = 0`);
   db.runSync(`UPDATE local_plans SET is_active = 1 WHERE id = ?`, [planId]);
-  return getPlansLocal();
+  return getPlansLocal(defaultGoal);
 }
 
 // ── WEIGHT & TREND (M5) ──
@@ -329,6 +366,10 @@ export interface LocalWeightTrend {
   rawSeries: number[];
   emaSeries: number[];
   bands: Array<{ low: number; high: number }>;
+  /** false until the user has logged at least one weigh-in. */
+  hasData: boolean;
+  /** Days between the first and last weigh-in. */
+  daysTracked: number;
   currentWeight: number;
   currentEma: number;
   weeklyRateKg: number;
@@ -342,53 +383,68 @@ export interface LocalWeightTrend {
   };
 }
 
-function ensureWeightSeeded() {
-  ensureFitnessSchema();
-  const cnt = db.getFirstSync<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM local_weight_entries`);
-  if (Number(cnt?.cnt ?? 0) === 0) {
-    const now = Date.now();
-    const samples = [82.8, 82.6, 82.9, 82.5, 82.3, 82.4, 82.1, 82.0, 81.8, 81.9, 81.6, 81.5, 81.3, 81.2];
-    samples.forEach((kg, idx) => {
-      const daysAgo = samples.length - 1 - idx;
-      const loggedAt = new Date(now - daysAgo * 86400000).toISOString().split('T')[0];
-      db.runSync(
-        `INSERT INTO local_weight_entries (id, logged_at, kg, note) VALUES (?, ?, ?, ?)`,
-        [`wt_seed_${idx}`, loggedAt, kg, idx === samples.length - 1 ? 'Today' : 'Morning weigh-in']
-      );
-    });
-  }
-}
+const dayNumber = (d: string) => {
+  const [y, m, day] = d.slice(0, 10).split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, day || 1) / 86400000;
+};
 
-export function getWeightTrendLocal(goal: Goal = 'lose'): LocalWeightTrend {
-  ensureWeightSeeded();
+/**
+ * @param fallbackKg shown as current weight/EMA until the first weigh-in is logged
+ *                   (pass the profile weight; no fake demo data is ever generated).
+ */
+export function getWeightTrendLocal(goal: Goal = 'lose', fallbackKg = 0): LocalWeightTrend {
+  ensureFitnessSchema();
   const rows = db.getAllSync<LocalWeightEntry>(
     `SELECT * FROM local_weight_entries ORDER BY logged_at ASC, id ASC`
   );
-  const rawSeries = rows.map((r) => Number(r.kg));
+
+  // One point per calendar day (the last entry of the day wins) so the EMA is a true daily series.
+  const perDay = new Map<string, number>();
+  for (const r of rows) perDay.set(r.logged_at.slice(0, 10), Number(r.kg));
+  const days = [...perDay.keys()].sort();
+  const rawSeries = days.map((d) => perDay.get(d) as number);
   const emaSeries = ema(rawSeries, 0.1);
   const bands = emaSeries.map((v) => ({
     low: Math.round((v - 0.4) * 100) / 100,
     high: Math.round((v + 0.4) * 100) / 100,
   }));
 
-  const currentWeight = rawSeries[rawSeries.length - 1] ?? 81.2;
-  const currentEma = emaSeries[emaSeries.length - 1] ?? 81.5;
-  const weeklyRateKg = weeklyRate(emaSeries);
-  const weeklyRatePct = Math.round(((weeklyRateKg / Math.max(1, currentWeight)) * 100) * 100) / 100;
+  const hasData = rawSeries.length > 0;
+  const currentWeight = rawSeries[rawSeries.length - 1] ?? fallbackKg;
+  const currentEma = emaSeries[emaSeries.length - 1] ?? fallbackKg;
+  const daysTracked = days.length > 1 ? dayNumber(days[days.length - 1]) - dayNumber(days[0]) : 0;
+
+  const weeklyRateKg = weeklyRateByDate(days.map((d, i) => ({ date: d, value: emaSeries[i] })));
+  const weeklyRatePct =
+    currentWeight > 0 ? Math.round((weeklyRateKg / currentWeight) * 100 * 100) / 100 : 0;
 
   const targetRatePct = goal === 'lose' ? -0.6 : goal === 'gain' ? 0.3 : 0;
   const targetRateKg = goal === 'lose' ? -0.5 : goal === 'gain' ? 0.25 : 0;
 
   const diffPct = weeklyRatePct - targetRatePct;
-  const isOffTrack = Math.abs(diffPct) > 0.25;
-  const weeksOffTrack = isOffTrack && rows.length >= 14 ? 2 : isOffTrack && rows.length >= 7 ? 1 : 0;
+  const isOffTrack = daysTracked >= 7 && Math.abs(diffPct) > 0.25;
+  // "Off track for N weeks" is approximated by how many weeks of data we actually have.
+  const weeksOffTrack = isOffTrack ? Math.min(2, Math.floor(daysTracked / 7)) : 0;
   const adj = nextTargetRate(weeklyRatePct, targetRatePct, weeksOffTrack);
+
+  let reason: string;
+  if (!hasData) {
+    reason = 'Log your first weigh-in to start tracking your trend.';
+  } else if (daysTracked < 14) {
+    reason = `Need 14 days of weigh-ins before adjusting calories (${daysTracked} so far).`;
+  } else if (adj.adjusted) {
+    reason = `Rate (${weeklyRateKg > 0 ? '+' : ''}${weeklyRateKg} kg/wk) differs from your target by more than 0.25%/wk over 2 weeks.`;
+  } else {
+    reason = 'On track with target progression.';
+  }
 
   return {
     entries: [...rows].reverse(),
     rawSeries,
     emaSeries,
     bands,
+    hasData,
+    daysTracked,
     currentWeight,
     currentEma,
     weeklyRateKg,
@@ -398,25 +454,39 @@ export function getWeightTrendLocal(goal: Goal = 'lose'): LocalWeightTrend {
     adjustment: {
       recommended: adj.adjusted,
       adjustmentKcal: adj.adjustmentKcal,
-      reason: adj.adjusted
-        ? `Rate (${weeklyRateKg > 0 ? '+' : ''}${weeklyRateKg} kg/wk) differs from target by >0.25%/wk over 2 weeks.`
-        : 'On track with target progression.',
+      reason,
     },
   };
 }
 
-export function logWeightLocal(params: { kg: number; loggedAt: string; note?: string }, goal: Goal = 'lose'): LocalWeightTrend {
-  ensureWeightSeeded();
-  const id = makeId('wt');
-  db.runSync(
-    `INSERT INTO local_weight_entries (id, logged_at, kg, note) VALUES (?, ?, ?, ?)`,
-    [id, params.loggedAt, Math.round(params.kg * 100) / 100, params.note?.trim() || null]
+/** One weigh-in per day: logging again on the same date replaces that day's entry. */
+export function logWeightLocal(
+  params: { kg: number; loggedAt: string; note?: string },
+  goal: Goal = 'lose',
+  fallbackKg = 0
+): LocalWeightTrend {
+  ensureFitnessSchema();
+  const kg = Math.round(params.kg * 100) / 100;
+  const note = params.note?.trim() || null;
+  const existing = db.getFirstSync<{ id: string }>(
+    `SELECT id FROM local_weight_entries WHERE logged_at = ? ORDER BY id DESC LIMIT 1`,
+    [params.loggedAt]
   );
-  return getWeightTrendLocal(goal);
+  if (existing) {
+    db.runSync(`UPDATE local_weight_entries SET kg = ?, note = ? WHERE id = ?`, [kg, note, existing.id]);
+  } else {
+    db.runSync(`INSERT INTO local_weight_entries (id, logged_at, kg, note) VALUES (?, ?, ?, ?)`, [
+      makeId('wt'),
+      params.loggedAt,
+      kg,
+      note,
+    ]);
+  }
+  return getWeightTrendLocal(goal, fallbackKg);
 }
 
-export function deleteWeightLocal(id: string, goal: Goal = 'lose'): LocalWeightTrend {
-  ensureWeightSeeded();
+export function deleteWeightLocal(id: string, goal: Goal = 'lose', fallbackKg = 0): LocalWeightTrend {
+  ensureFitnessSchema();
   db.runSync(`DELETE FROM local_weight_entries WHERE id = ?`, [id]);
-  return getWeightTrendLocal(goal);
+  return getWeightTrendLocal(goal, fallbackKg);
 }

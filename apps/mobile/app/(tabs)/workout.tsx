@@ -3,13 +3,13 @@ import {
   Alert,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -32,6 +32,7 @@ import {
   startSessionLocal,
 } from '../../lib/sqlite-fitness';
 import { cancelScheduledNotification, scheduleRestTimerNotification } from '../../lib/notifications';
+import { useProfile } from '../../lib/profile-context';
 
 const NativeSegmentedControl = SegmentedControl as unknown as React.ComponentType<{
   values: string[];
@@ -44,6 +45,8 @@ const MUSCLES = ['all', 'chest', 'back', 'legs', 'shoulders', 'arms', 'core'];
 const REST_PRESETS = [60, 90, 120, 180];
 
 export default function WorkoutScreen() {
+  const { profile } = useProfile();
+  const profileGoal = profile?.goal ?? 'maintain';
   const [subTabIndex, setSubTabIndex] = useState(0);
 
   // ── M6 Active Session State ──
@@ -65,10 +68,15 @@ export default function WorkoutScreen() {
   const [timerRunning, setTimerRunning] = useState(false);
   const restNotifIdRef = useRef<string | null>(null);
 
+  // The countdown is derived from an absolute end time, so it stays correct after the app was
+  // backgrounded (JS timers are paused in the background and a plain "-1 per second" counter drifts).
+  const timerEndRef = useRef<number | null>(null);
+
   const startRestTimer = useCallback((seconds: number) => {
     const prevId = restNotifIdRef.current;
     restNotifIdRef.current = null;
     if (prevId) cancelScheduledNotification(prevId);
+    timerEndRef.current = Date.now() + seconds * 1000;
     setTimerLeft(seconds);
     setTimerRunning(true);
     scheduleRestTimerNotification(seconds).then((id) => {
@@ -77,8 +85,10 @@ export default function WorkoutScreen() {
   }, []);
 
   const stopRestTimer = useCallback((resetZero: boolean) => {
+    const end = timerEndRef.current;
+    timerEndRef.current = null;
     setTimerRunning(false);
-    if (resetZero) setTimerLeft(0);
+    setTimerLeft(resetZero || end === null ? 0 : Math.max(0, Math.ceil((end - Date.now()) / 1000)));
     const prevId = restNotifIdRef.current;
     restNotifIdRef.current = null;
     if (prevId) cancelScheduledNotification(prevId);
@@ -96,35 +106,42 @@ export default function WorkoutScreen() {
   const [plateBarKg, setPlateBarKg] = useState<20 | 15>(20);
 
   // ── M7 Plans State ──
-  const [plans, setPlans] = useState<LocalPlanRecord[]>(() => getPlansLocal());
-  const [activePlan, setActivePlan] = useState<LocalPlanRecord>(() => getActivePlanLocal());
-  const [planGoalIndex, setPlanGoalIndex] = useState(2); // gain
+  const [plans, setPlans] = useState<LocalPlanRecord[]>(() => getPlansLocal(profileGoal));
+  const [activePlan, setActivePlan] = useState<LocalPlanRecord>(() => getActivePlanLocal(profileGoal));
+  const [planGoalIndex, setPlanGoalIndex] = useState(() => ['lose', 'maintain', 'gain'].indexOf(profileGoal));
   const [planDays, setPlanDays] = useState(4);
   const [planExpIndex, setPlanExpIndex] = useState(1); // intermediate
 
   useFocusEffect(
     useCallback(() => {
       setActiveSession(getActiveSessionLocal());
-      setPlans(getPlansLocal());
-      setActivePlan(getActivePlanLocal());
-    }, [])
+      setPlans(getPlansLocal(profileGoal));
+      setActivePlan(getActivePlanLocal(profileGoal));
+    }, [profileGoal])
   );
 
   // Rest Timer Countdown
   useEffect(() => {
-    if (!timerRunning || timerLeft <= 0) return;
-    const id = setInterval(() => {
-      setTimerLeft((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (!timerRunning) return;
+    const tick = () => {
+      const end = timerEndRef.current;
+      if (end === null) return;
+      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setTimerLeft(left);
+      if (left <= 0) {
+        timerEndRef.current = null;
+        setTimerRunning(false);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        // App is in the foreground: the timer UI + haptic is enough, so drop the pending notification.
+        const prevId = restNotifIdRef.current;
+        restNotifIdRef.current = null;
+        if (prevId) cancelScheduledNotification(prevId);
+      }
+    };
+    tick();
+    const id = setInterval(tick, 500);
     return () => clearInterval(id);
-  }, [timerRunning, timerLeft]);
+  }, [timerRunning]);
 
   const filteredExercises = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -136,8 +153,8 @@ export default function WorkoutScreen() {
   }, [exercises, muscleFilter, searchTerm]);
 
   const exerciseHistory = useMemo(
-    () => getExerciseHistoryLocal(selectedExercise.id),
-    [selectedExercise.id, activeSession?.sets.length]
+    () => getExerciseHistoryLocal(selectedExercise.id, activeSession?.id),
+    [selectedExercise.id, activeSession?.id, activeSession?.sets.length]
   );
 
   const liveE1rm = useMemo(() => {
@@ -166,13 +183,14 @@ export default function WorkoutScreen() {
   };
 
   const handleLogSet = () => {
-    const sess = activeSession ?? startSessionLocal();
-    const w = Number(weightStr);
+    const w = Number(weightStr.replace(',', '.'));
     const r = Number(repsStr);
-    if (!w || w <= 0 || !r || r <= 0) {
-      Alert.alert('Invalid Set', 'Enter positive weight and reps.');
+    if (!Number.isFinite(w) || w <= 0 || !Number.isInteger(r) || r <= 0) {
+      Alert.alert('Invalid Set', 'Enter a positive weight and a whole number of reps.');
       return;
     }
+    // Only create the session once the input is known to be valid (no empty sessions on bad input).
+    const sess = activeSession ?? startSessionLocal();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const updated = logSetLocal({
       sessionId: sess.id,
@@ -180,7 +198,7 @@ export default function WorkoutScreen() {
       exerciseName: selectedExercise.name,
       weightKg: w,
       reps: r,
-      rpe: Number(rpeStr) || null,
+      rpe: Number(rpeStr.replace(',', '.')) || null,
       restS: restSeconds,
     });
     setActiveSession(updated);
@@ -197,15 +215,15 @@ export default function WorkoutScreen() {
       experience: exps[planExpIndex] ?? 'intermediate',
     });
     setActivePlan(created);
-    setPlans(getPlansLocal());
+    setPlans(getPlansLocal(profileGoal));
     Alert.alert('Split Generated', `${created.split} (${created.days_per_week} days) is now active.`);
   };
 
   const handleActivatePlan = (id: string) => {
     Haptics.selectionAsync().catch(() => {});
-    const updated = activatePlanLocal(id);
+    const updated = activatePlanLocal(id, profileGoal);
     setPlans(updated);
-    setActivePlan(getActivePlanLocal());
+    setActivePlan(getActivePlanLocal(profileGoal));
   };
 
   const currentSetsForSelected = useMemo(
@@ -214,7 +232,7 @@ export default function WorkoutScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['left', 'right']} style={styles.safeArea}>
       <View style={styles.topSegmentWrap}>
         <NativeSegmentedControl
           values={SUB_TABS}

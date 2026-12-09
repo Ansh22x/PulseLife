@@ -2,26 +2,20 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useNetworkState } from 'expo-network';
-import {
-  Goal,
-  macroSplit,
-  mifflinStJeor,
-  Sex,
-  targetKcal,
-  tdee,
-} from '@pulselife/domain';
+import { Goal, Sex } from '@pulselife/domain';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { useProfile } from '../../lib/profile-context';
+import { computeTargets, parseDecimal, validateBiometrics } from '../../lib/targets';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
 import { getPendingSyncCount } from '../../lib/sqlite';
 
@@ -34,7 +28,7 @@ export default function ProfileScreen() {
   const [ageStr, setAgeStr] = useState(String(profile?.age ?? 26));
   const [sex, setSex] = useState<Sex>(profile?.sex ?? 'male');
   const [goal, setGoal] = useState<Goal>(profile?.goal ?? 'lose');
-  const [activityFactor] = useState<number>(profile?.activityFactor ?? 1.55);
+  const [activityFactor, setActivityFactor] = useState<number>(profile?.activityFactor ?? 1.55);
   const [remindersOn, setRemindersOn] = useState(false);
   const [pendingSync, setPendingSync] = useState(() => getPendingSyncCount());
   const networkState = useNetworkState();
@@ -52,30 +46,49 @@ export default function ProfileScreen() {
   );
 
   const computed = useMemo(() => {
-    const w = Math.max(30, Number(weightStr) || 75);
-    const h = Math.max(100, Number(heightStr) || 175);
-    const a = Math.max(13, Number(ageStr) || 26);
-    const bmr = mifflinStJeor(w, h, a, sex);
-    const tdeeVal = tdee(bmr, activityFactor);
-    const target = targetKcal(tdeeVal, goal, bmr, sex);
-    const macros = macroSplit(target, w, goal);
-    return { bmr, tdeeVal, target, macros };
-  }, [weightStr, heightStr, ageStr, sex, goal, activityFactor]);
+    const w = parseDecimal(weightStr);
+    const h = parseDecimal(heightStr);
+    const a = parseDecimal(ageStr);
+    const t = computeTargets(
+      {
+        weightKg: Number.isFinite(w) ? w : 75,
+        heightCm: Number.isFinite(h) ? h : 175,
+        age: Number.isFinite(a) ? a : 26,
+        sex,
+        goal,
+        activityFactor,
+      },
+      goal === profile?.goal ? profile?.kcalAdjustment ?? 0 : 0
+    );
+    return { bmr: t.bmr, tdeeVal: t.tdee, target: t.target, macros: t.macros };
+  }, [weightStr, heightStr, ageStr, sex, goal, activityFactor, profile?.goal, profile?.kcalAdjustment]);
 
   const handleSave = () => {
     if (!name.trim()) {
       Alert.alert('Name required', 'Please enter your name.');
       return;
     }
+    const weightKg = parseDecimal(weightStr);
+    const heightCm = parseDecimal(heightStr);
+    const age = parseDecimal(ageStr);
+    const problem = validateBiometrics(weightKg, heightCm, age);
+    if (problem) {
+      Alert.alert('Check your measurements', problem);
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    // Changing the goal invalidates any adaptive adjustment that was tuned for the old goal.
+    const goalChanged = goal !== profile?.goal;
     saveProfile({
       name: name.trim(),
-      weightKg: Number(weightStr) || 75,
-      heightCm: Number(heightStr) || 175,
-      age: Number(ageStr) || 26,
+      weightKg,
+      heightCm,
+      age,
       sex,
       goal,
       activityFactor,
+      kcalAdjustment: goalChanged ? 0 : undefined,
+      kcalAdjustedOn: goalChanged ? null : undefined,
     });
     Alert.alert('Saved', 'Your local profile and calorie targets have been updated.');
   };
@@ -83,11 +96,11 @@ export default function ProfileScreen() {
   const handleReset = () => {
     Alert.alert(
       'Reset Local Profile?',
-      'This will return you to the Name & Profile setup screen.',
+      'This permanently deletes your profile and ALL logged meals, water, weigh-ins and workouts on this device, then returns you to setup.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Reset',
+          text: 'Delete everything',
           style: 'destructive',
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -99,7 +112,7 @@ export default function ProfileScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView edges={['left', 'right']} style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <Text style={styles.kicker}>OFFLINE PROFILE</Text>
@@ -162,6 +175,26 @@ export default function ProfileScreen() {
               >
                 <Text style={[styles.segmentText, goal === g && styles.segmentTextActive]}>
                   {g.toUpperCase()}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={styles.label}>Activity Level</Text>
+          <View style={styles.segmentRow}>
+            {([
+              ['Sedentary', 1.2],
+              ['Light', 1.375],
+              ['Moderate', 1.55],
+              ['Very Active', 1.725],
+            ] as Array<[string, number]>).map(([label, value]) => (
+              <Pressable
+                key={value}
+                onPress={() => setActivityFactor(value)}
+                style={[styles.segmentBtn, activityFactor === value && styles.segmentActive]}
+              >
+                <Text style={[styles.segmentText, activityFactor === value && styles.segmentTextActive]}>
+                  {label}
                 </Text>
               </Pressable>
             ))}

@@ -1,21 +1,21 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useNetworkState } from 'expo-network';
 import { colors, radii } from '@pulselife/ui-tokens';
-import { macroSplit, mifflinStJeor, targetKcal, tdee } from '@pulselife/domain';
+import { Goal } from '@pulselife/domain';
 import { CalorieDonut } from '../../components/CalorieDonut';
 import { formatReadableDate, getTodayDateStr, shiftDateStr } from '../../lib/date';
 import {
@@ -29,9 +29,15 @@ import {
   logWaterLocal,
   toggleTodoLocal,
 } from '../../lib/sqlite';
-import { getActivePlanLocal, getWeightTrendLocal } from '../../lib/sqlite-fitness';
+import { getActivePlanLocal, getNextPlanDayLocal, getWeightTrendLocal } from '../../lib/sqlite-fitness';
+import { computeTargets } from '../../lib/targets';
 import { useProfile } from '../../lib/profile-context';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
+
+function loadNextPlanDay(goal: Goal): string {
+  const plan = getActivePlanLocal(goal);
+  return getNextPlanDayLocal(plan).day?.label ?? 'Rest day';
+}
 
 export default function TodayScreen() {
   const router = useRouter();
@@ -55,14 +61,21 @@ export default function TodayScreen() {
   const goalVal = profile?.goal ?? 'lose';
   const activityVal = profile?.activityFactor ?? 1.55;
 
-  const defaultBmr = mifflinStJeor(wKg, hCm, ageVal, sexVal);
-  const defaultTdee = tdee(defaultBmr, activityVal);
-  const defaultTargetKcal = targetKcal(defaultTdee, goalVal, defaultBmr, sexVal);
-  const defaultMacros = macroSplit(defaultTargetKcal, wKg, goalVal);
+  const kcalAdjustment = profile?.kcalAdjustment ?? 0;
+  const computedTargets = useMemo(
+    () =>
+      computeTargets(
+        { weightKg: wKg, heightCm: hCm, age: ageVal, sex: sexVal, goal: goalVal, activityFactor: activityVal },
+        kcalAdjustment
+      ),
+    [wKg, hCm, ageVal, sexVal, goalVal, activityVal, kcalAdjustment]
+  );
+  const defaultTargetKcal = computedTargets.target;
+  const defaultMacros = computedTargets.macros;
 
   const [mealTotals, setMealTotals] = useState(() => getDayMealsLocal(selectedDate).dayTotals);
-  const [weightSummary, setWeightSummary] = useState(() => getWeightTrendLocal(goalVal));
-  const [nextPlanDay, setNextPlanDay] = useState(() => getActivePlanLocal().days[0]?.label ?? 'Push Hypertrophy');
+  const [weightSummary, setWeightSummary] = useState(() => getWeightTrendLocal(goalVal, wKg));
+  const [nextPlanDay, setNextPlanDay] = useState(() => loadNextPlanDay(goalVal));
   const consumedKcal = mealTotals.kcal;
   const proteinG = mealTotals.protein_g;
   const carbG = mealTotals.carb_g;
@@ -85,19 +98,19 @@ export default function TodayScreen() {
     setWater(getWaterSummaryLocal(selectedDate));
     setTodos(getTodosLocal(selectedDate));
     setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
-    setWeightSummary(getWeightTrendLocal(goalVal));
-    setNextPlanDay(getActivePlanLocal().days[0]?.label ?? 'Push Hypertrophy');
+    setWeightSummary(getWeightTrendLocal(goalVal, wKg));
+    setNextPlanDay(loadNextPlanDay(goalVal));
     setPendingSync(getPendingSyncCount());
-  }, [selectedDate, goalVal]);
+  }, [selectedDate, goalVal, wKg]);
 
   useFocusEffect(
     useCallback(() => {
       setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
       setWater(getWaterSummaryLocal(selectedDate));
       setTodos(getTodosLocal(selectedDate));
-      setWeightSummary(getWeightTrendLocal(goalVal));
-      setNextPlanDay(getActivePlanLocal().days[0]?.label ?? 'Push Hypertrophy');
-    }, [selectedDate, goalVal])
+      setWeightSummary(getWeightTrendLocal(goalVal, wKg));
+      setNextPlanDay(loadNextPlanDay(goalVal));
+    }, [selectedDate, goalVal, wKg])
   );
 
   const handleLogWater = (ml: number) => {
@@ -128,7 +141,7 @@ export default function TodayScreen() {
   const remainingKcal = Math.max(0, defaultTargetKcal - consumedKcal);
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['left', 'right']} style={styles.safeArea}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}

@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 
 const REMINDERS_KEY = 'pulselife_daily_reminders_enabled';
 const DAILY_REMINDER_ID_KEY = 'pulselife_daily_reminder_id';
@@ -15,6 +16,13 @@ Notifications.setNotificationHandler({
 
 export async function ensureNotificationPermission(): Promise<boolean> {
   try {
+    if (Platform.OS === 'android') {
+      // Android 13+ will not show the permission prompt until a channel exists.
+      await Notifications.setNotificationChannelAsync('default', {
+        name: 'PulseLife',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
     const current = await Notifications.getPermissionsAsync();
     if (current.status === 'granted') return true;
     const req = await Notifications.requestPermissionsAsync();

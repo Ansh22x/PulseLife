@@ -10,6 +10,7 @@ import {
 import {
   ema,
   weeklyRate,
+  weeklyRateByDate,
   e1rm,
   nextTargetRate,
 } from './trend';
@@ -148,5 +149,56 @@ describe('Deterministic Calc Module - Trend & Performance', () => {
     const res = nextTargetRate(-0.1, -0.6, 2);
     expect(res.adjusted).toBe(true);
     expect(res.adjustmentKcal).toBe(-125);
+  });
+});
+
+describe('Regression - profile edge cases & date-aware trend', () => {
+  it('macroSplit never throws when protein + fat floors exceed the calorie budget', () => {
+    // 120 kg, 140 cm, 76 y, sedentary male on a deficit used to throw "Macro sum invariant violated"
+    const bmr = mifflinStJeor(120, 140, 76, 'male');
+    const kcal = targetKcal(tdee(bmr, 1.2), 'lose', bmr, 'male');
+    const m = macroSplit(kcal, 120, 'lose');
+    expect(m.carb_g).toBeGreaterThanOrEqual(0);
+    const total = m.protein_g * 4 + m.carb_g * 4 + m.fat_g * 9;
+    expect(Math.abs(total - kcal)).toBeLessThanOrEqual(5);
+  });
+
+  it('macroSplit satisfies the invariant across a wide realistic profile grid', () => {
+    for (const sex of ['male', 'female'] as const) {
+      for (const goal of ['lose', 'maintain', 'gain'] as const) {
+        for (const act of [1.2, 1.375, 1.55, 1.725]) {
+          for (let w = 45; w <= 200; w += 5) {
+            for (let h = 140; h <= 210; h += 10) {
+              for (let a = 16; a <= 80; a += 8) {
+                const bmr = mifflinStJeor(w, h, a, sex);
+                const kcal = targetKcal(tdee(bmr, act), goal, bmr, sex);
+                const m = macroSplit(kcal, w, goal);
+                expect(Math.abs(m.protein_g * 4 + m.carb_g * 4 + m.fat_g * 9 - kcal)).toBeLessThanOrEqual(5);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('weeklyRateByDate uses real elapsed days, not entry count', () => {
+    // 1 kg lost over 14 real days = -0.5 kg/wk, even though there are only 3 entries
+    const rate = weeklyRateByDate([
+      { date: '2026-01-01', value: 80 },
+      { date: '2026-01-08', value: 79.5 },
+      { date: '2026-01-15', value: 79 },
+    ]);
+    expect(rate).toBe(-0.5);
+  });
+
+  it('weeklyRateByDate ignores spans shorter than 3 days', () => {
+    expect(weeklyRateByDate([{ date: '2026-01-01', value: 80 }])).toBe(0);
+    expect(
+      weeklyRateByDate([
+        { date: '2026-01-01', value: 80 },
+        { date: '2026-01-02', value: 79 },
+      ])
+    ).toBe(0);
   });
 });

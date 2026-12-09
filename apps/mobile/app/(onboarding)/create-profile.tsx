@@ -4,24 +4,18 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import {
-  Goal,
-  macroSplit,
-  mifflinStJeor,
-  Sex,
-  targetKcal,
-  tdee,
-} from '@pulselife/domain';
+import { Goal, Sex } from '@pulselife/domain';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { useProfile } from '../../lib/profile-context';
+import { computeTargets, parseDecimal, validateBiometrics } from '../../lib/targets';
 
 const ACTIVITY_OPTIONS = [
   { label: 'Sedentary (1.2x)', value: 1.2 },
@@ -48,14 +42,19 @@ export default function CreateProfileScreen() {
   const [activityFactor, setActivityFactor] = useState<number>(1.55);
 
   const preview = useMemo(() => {
-    const w = Math.max(30, Number(weightStr) || 75);
-    const h = Math.max(100, Number(heightStr) || 175);
-    const a = Math.max(13, Number(ageStr) || 26);
-    const bmr = mifflinStJeor(w, h, a, sex);
-    const tdeeVal = tdee(bmr, activityFactor);
-    const target = targetKcal(tdeeVal, goal, bmr, sex);
-    const macros = macroSplit(target, w, goal);
-    return { bmr, tdeeVal, target, macros };
+    // computeTargets clamps to plausible ranges, so a half-typed field can never crash the preview.
+    const w = parseDecimal(weightStr);
+    const h = parseDecimal(heightStr);
+    const a = parseDecimal(ageStr);
+    const t = computeTargets({
+      weightKg: Number.isFinite(w) ? w : 75,
+      heightCm: Number.isFinite(h) ? h : 175,
+      age: Number.isFinite(a) ? a : 26,
+      sex,
+      goal,
+      activityFactor,
+    });
+    return { bmr: t.bmr, tdeeVal: t.tdee, target: t.target, macros: t.macros };
   }, [weightStr, heightStr, ageStr, sex, goal, activityFactor]);
 
   const handleCreate = () => {
@@ -64,11 +63,12 @@ export default function CreateProfileScreen() {
       Alert.alert('Name required', 'Enter your name to create your offline profile.');
       return;
     }
-    const weightKg = Number(weightStr);
-    const heightCm = Number(heightStr);
-    const age = Number(ageStr);
-    if (!weightKg || weightKg <= 0 || !heightCm || heightCm <= 0 || !age || age <= 0) {
-      Alert.alert('Invalid measurements', 'Please enter valid positive numbers for weight, height, and age.');
+    const weightKg = parseDecimal(weightStr);
+    const heightCm = parseDecimal(heightStr);
+    const age = parseDecimal(ageStr);
+    const problem = validateBiometrics(weightKg, heightCm, age);
+    if (problem) {
+      Alert.alert('Check your measurements', problem);
       return;
     }
 
