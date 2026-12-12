@@ -10,8 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "ai.pulselife.app",
-      "usesAppleSignIn": true
+      "bundleIdentifier": "ai.pulselife.app"
     },
     "android": {
       "package": "ai.pulselife.app",
@@ -30,8 +29,6 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-apple-authentication",
-      "expo-web-browser",
       [
         "expo-camera",
         {

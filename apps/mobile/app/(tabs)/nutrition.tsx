@@ -30,11 +30,13 @@ const NativeSegmentedControl = SegmentedControl as unknown as React.ComponentTyp
 import { colors, radii } from '@pulselife/ui-tokens';
 import { itemMacros } from '@pulselife/domain';
 import { computeTargets, parseDecimal } from '../../lib/targets';
+import { useTodayRollover } from '../../lib/useTodayRollover';
 import { formatReadableDate, getTodayDateStr, shiftDateStr } from '../../lib/date';
 import { useProfile } from '../../lib/profile-context';
 import {
   addMealItemLocal,
   analyzeMealTextOffline,
+  deleteCustomFoodLocal,
   deleteMealItemLocal,
   getDayMealsLocal,
   LocalDayMeals,
@@ -43,6 +45,7 @@ import {
   lookupBarcodeLocal,
   MealSlot,
   OfflineSnapCandidate,
+  saveCustomFoodLocal,
   searchFoodsLocal,
   updateMealItemGramsLocal,
 } from '../../lib/sqlite';
@@ -55,6 +58,7 @@ export default function NutritionScreen() {
   const { profile } = useProfile();
   const [subTabIndex, setSubTabIndex] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateStr());
+  useTodayRollover(selectedDate, setSelectedDate);
   const [slotIndex, setSlotIndex] = useState(1); // default Lunch
   const activeSlot: MealSlot = SLOTS[slotIndex] ?? 'lunch';
 
@@ -84,9 +88,13 @@ export default function NutritionScreen() {
 
   // ── Add Meal Modal State (M3) ──
   const [addModalOpen, setAddModalOpen] = useState(false);
+  // Bumped whenever a custom food is saved/deleted so the search lists re-query the database.
+  const [foodsVersion, setFoodsVersion] = useState(0);
+  // Barcode of an unknown product the user is adding by hand; attached to the custom food on save.
+  const [pendingBarcode, setPendingBarcode] = useState<string | null>(null);
   const [addModeIndex, setAddModeIndex] = useState(0); // 0=Search, 1=Custom
   const [modalQuery, setModalQuery] = useState('');
-  const [modalSelectedFood, setModalSelectedFood] = useState<LocalFood | null>(() => searchFoodsLocal('')[0] ?? null);
+  const [modalSelectedFood, setModalSelectedFood] = useState<LocalFood | null>(null);
   const [modalGramsStr, setModalGramsStr] = useState('140');
   const [customName, setCustomName] = useState('');
   const [customGramsStr, setCustomGramsStr] = useState('100');
@@ -110,13 +118,13 @@ export default function NutritionScreen() {
   const [snapPhotoUri, setSnapPhotoUri] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<OfflineSnapCandidate[]>([]);
 
-  const modalSearchResults = useMemo(() => searchFoodsLocal(modalQuery), [modalQuery]);
-  const m2SearchResults = useMemo(() => searchFoodsLocal(m2Query), [m2Query]);
+  const modalSearchResults = useMemo(() => searchFoodsLocal(modalQuery), [modalQuery, foodsVersion]);
+  const m2SearchResults = useMemo(() => searchFoodsLocal(m2Query), [m2Query, foodsVersion]);
 
   const modalPreview = useMemo(() => {
     const g = Math.max(1, parseDecimal(modalGramsStr) || 100);
-    if (addModeIndex === 0 && modalSelectedFood) {
-      return itemMacros(g, modalSelectedFood);
+    if (addModeIndex === 0) {
+      return modalSelectedFood ? itemMacros(g, modalSelectedFood) : { kcal: 0, protein_g: 0, carb_g: 0, fat_g: 0 };
     }
     return itemMacros(Math.max(1, parseDecimal(customGramsStr) || 100), {
       per_100g_kcal: parseDecimal(customKcalStr) || 0,
@@ -161,16 +169,42 @@ export default function NutritionScreen() {
         Alert.alert('Name required', 'Enter a custom food name.');
         return;
       }
+      const grams = parseDecimal(customGramsStr);
+      const kcal = parseDecimal(customKcalStr);
+      const prot = parseDecimal(customProtStr);
+      const carb = parseDecimal(customCarbStr);
+      const fat = parseDecimal(customFatStr);
+      if (![grams, kcal, prot, carb, fat].every((n) => Number.isFinite(n) && n >= 0) || grams <= 0) {
+        Alert.alert('Check the numbers', 'Grams must be above 0 and nutrition values cannot be negative.');
+        return;
+      }
+      if (kcal <= 0 && prot + carb + fat <= 0) {
+        Alert.alert('Nutrition needed', 'Enter calories and/or macros per 100 g.');
+        return;
+      }
+      // Save as a reusable food (searchable and scannable offline), then log it.
+      const food = saveCustomFoodLocal({
+        name: customName,
+        barcode: pendingBarcode,
+        per_100g_kcal: kcal,
+        per_100g_protein: prot,
+        per_100g_carb: carb,
+        per_100g_fat: fat,
+        serving_g: grams,
+      });
+      setFoodsVersion((v) => v + 1);
+      setPendingBarcode(null);
       setDayMeals(
         addMealItemLocal({
           dateStr: selectedDate,
           slot: activeSlot,
-          name: customName.trim(),
-          grams: Math.max(1, parseDecimal(customGramsStr) || 100),
-          per_100g_kcal: parseDecimal(customKcalStr) || 0,
-          per_100g_protein: parseDecimal(customProtStr) || 0,
-          per_100g_carb: parseDecimal(customCarbStr) || 0,
-          per_100g_fat: parseDecimal(customFatStr) || 0,
+          foodId: food.id,
+          name: food.name,
+          grams,
+          per_100g_kcal: kcal,
+          per_100g_protein: prot,
+          per_100g_carb: carb,
+          per_100g_fat: fat,
         })
       );
       setCustomName('');
@@ -457,11 +491,28 @@ export default function NutritionScreen() {
                   </Pressable>
                 </View>
               )}
-              {barcodeError && <Text style={styles.errorText}>{barcodeError}</Text>}
+              {barcodeError && (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.errorText}>{barcodeError}</Text>
+                  {barcodeInput.replace(/\D/g, '').length > 0 && (
+                    <Pressable
+                      onPress={() => {
+                        setPendingBarcode(barcodeInput.replace(/\D/g, ''));
+                        setAddModeIndex(1);
+                        setAddModalOpen(true);
+                      }}
+                      style={styles.smallAddBtn}
+                    >
+                      <Text style={styles.smallAddBtnText}>Add this product manually</Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.kicker}>USDA & OFF FOOD DATABASE</Text>
+              <Text style={styles.kicker}>FOOD DATABASE · WORKS OFFLINE</Text>
+              <Text style={styles.subHint}>Hold one of your own foods to delete it. Add new ones with “Add Meal” → Custom.</Text>
               <TextInput
                 value={m2Query}
                 onChangeText={setM2Query}
@@ -471,7 +522,27 @@ export default function NutritionScreen() {
               />
               <View style={{ gap: 8 }}>
                 {m2SearchResults.map((f) => (
-                  <Pressable key={f.id} onPress={() => handleQuickAddFood(f)} style={styles.foodRow}>
+                  <Pressable
+                    key={f.id}
+                    onPress={() => handleQuickAddFood(f)}
+                    onLongPress={
+                      f.source === 'custom'
+                        ? () =>
+                            Alert.alert('Delete food?', `Remove "${f.name}" from your foods? Past diary entries are kept.`, [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Delete',
+                                style: 'destructive',
+                                onPress: () => {
+                                  deleteCustomFoodLocal(f.id);
+                                  setFoodsVersion((v) => v + 1);
+                                },
+                              },
+                            ])
+                        : undefined
+                    }
+                    style={styles.foodRow}
+                  >
                     <View style={{ flex: 1 }}>
                       <Text style={styles.foodName}>{f.name}</Text>
                       <Text style={styles.foodMeta}>
@@ -593,12 +664,20 @@ export default function NutritionScreen() {
         visible={addModalOpen}
         animationType="slide"
         presentationStyle="pageSheet"
-        onRequestClose={() => setAddModalOpen(false)}
+        onRequestClose={() => {
+          setAddModalOpen(false);
+          setPendingBarcode(null);
+        }}
       >
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Add to {SLOT_LABELS[slotIndex]}</Text>
-            <Pressable onPress={() => setAddModalOpen(false)}>
+            <Pressable
+              onPress={() => {
+                setAddModalOpen(false);
+                setPendingBarcode(null);
+              }}
+            >
               <Ionicons name="close" size={24} color={colors.slate.primary} />
             </Pressable>
           </View>
@@ -622,7 +701,7 @@ export default function NutritionScreen() {
                 />
                 <View style={{ maxHeight: 200 }}>
                   <ScrollView nestedScrollEnabled>
-                    {modalSearchResults.slice(0, 10).map((f) => (
+                    {modalSearchResults.slice(0, 40).map((f) => (
                       <Pressable
                         key={f.id}
                         onPress={() => setModalSelectedFood(f)}

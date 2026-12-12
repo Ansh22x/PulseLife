@@ -75,3 +75,9 @@ export function computeTargets(p: TargetInputs, kcalAdjustment = 0): ComputedTar
   const macros = macroSplit(target, w, p.goal);
   return { bmr, tdee: tdeeVal, target, baseTarget, macros };
 }
+
+/** Daily water target: ~35 ml per kg of body weight, rounded to a 250 ml glass, clamped to 1.5-4.5 L. */
+export function waterTargetMl(weightKg: number): number {
+  const w = clamp(Number.isFinite(weightKg) ? weightKg : 70, LIMITS.weightKg.min, LIMITS.weightKg.max);
+  return clamp(Math.round((w * 35) / 250) * 250, 1500, 4500);
+}

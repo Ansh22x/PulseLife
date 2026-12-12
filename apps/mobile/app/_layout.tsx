@@ -16,11 +16,10 @@ function ProfileGate() {
     if (!navigationState?.key) return;
     const firstSegment = segments[0] as string | undefined;
     const inOnboarding = firstSegment === '(onboarding)';
-    const inAuth = firstSegment === '(auth)';
 
     if (!profile && !inOnboarding) {
       router.replace('/(onboarding)/create-profile' as any);
-    } else if (profile && (inOnboarding || inAuth)) {
+    } else if (profile && inOnboarding) {
       router.replace('/(tabs)');
     }
   }, [profile, segments, router, navigationState?.key]);

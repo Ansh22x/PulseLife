@@ -19,12 +19,14 @@ import { colors, radii } from '@pulselife/ui-tokens';
 import { calculatePlates, e1rm, ExerciseItem } from '@pulselife/domain';
 import {
   activatePlanLocal,
+  deleteSetLocal,
   finishSessionLocal,
   generatePlanLocal,
   getActivePlanLocal,
   getActiveSessionLocal,
   getExerciseHistoryLocal,
   getExercisesLocal,
+  getNextPlanDayLocal,
   getPlansLocal,
   LocalPlanRecord,
   LocalWorkoutSession,
@@ -182,6 +184,26 @@ export default function WorkoutScreen() {
     setSummaryModal(summary);
   };
 
+  /** Select an exercise; pre-fill weight/reps from the last session (or the plan's rep target). */
+  const selectExercise = (ex: ExerciseItem, plannedReps?: number) => {
+    setSelectedExercise(ex);
+    const last = getExerciseHistoryLocal(ex.id, activeSession?.id).ghostSets[0];
+    if (last) {
+      setWeightStr(String(last.weight_kg));
+      setRepsStr(String(plannedReps ?? last.reps));
+    } else if (plannedReps) {
+      setRepsStr(String(plannedReps));
+    }
+  };
+
+  const handleDeleteSet = (setId: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setActiveSession(deleteSetLocal(setId));
+  };
+
+  // Next day of the active plan (rotates by completed sessions) and its sets-done progress.
+  const nextPlanDay = useMemo(() => getNextPlanDayLocal(activePlan), [activePlan, activeSession]);
+
   const handleLogSet = () => {
     const w = Number(weightStr.replace(',', '.'));
     const r = Number(repsStr);
@@ -271,6 +293,53 @@ export default function WorkoutScreen() {
                 )}
               </View>
             </View>
+
+            {/* Today's planned workout (next day of the active plan) */}
+            {nextPlanDay.day && (
+              <View style={styles.card}>
+                <Text style={styles.kicker}>
+                  UP NEXT · DAY {nextPlanDay.index + 1} OF {activePlan.days.length}
+                </Text>
+                <Text style={styles.cardTitle}>{nextPlanDay.day.label}</Text>
+                <View style={{ gap: 6 }}>
+                  {nextPlanDay.day.exercises.map((pe, idx) => {
+                    const done = (activeSession?.sets ?? []).filter((x) => x.exercise_id === pe.exercise_id).length;
+                    const complete = done >= pe.target_sets;
+                    return (
+                      <Pressable
+                        key={`${pe.exercise_id}_${idx}`}
+                        onPress={() => {
+                          Haptics.selectionAsync().catch(() => {});
+                          const found = exercises.find((item) => item.id === pe.exercise_id);
+                          if (found) selectExercise(found, pe.rep_low);
+                        }}
+                        style={[
+                          styles.exerciseRow,
+                          selectedExercise.id === pe.exercise_id && styles.exerciseRowActive,
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.exerciseName}>
+                            {idx + 1}. {pe.name}
+                          </Text>
+                          <Text style={styles.exerciseMeta}>
+                            {pe.target_sets} × {pe.rep_low}-{pe.rep_high} · {done}/{pe.target_sets} sets done
+                          </Text>
+                        </View>
+                        <Ionicons
+                          name={complete ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={22}
+                          color={complete ? '#10B981' : colors.brand.indigo}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {!activeSession && (
+                  <Text style={styles.exerciseMeta}>Tap Start above, then tap an exercise to log it.</Text>
+                )}
+              </View>
+            )}
 
             {/* Rest Timer Card */}
             <View style={styles.card}>
@@ -393,6 +462,9 @@ export default function WorkoutScreen() {
                         Set {s.set_index}: {s.weight_kg} kg × {s.reps} {s.rpe ? `@ RPE ${s.rpe}` : ''}
                       </Text>
                       <Text style={styles.loggedSetE1rm}>e1RM {s.e1rm_kg} kg</Text>
+                      <Pressable onPress={() => handleDeleteSet(s.id)} hitSlop={10} accessibilityLabel="Delete set">
+                        <Ionicons name="close-circle" size={20} color={colors.slate.secondary} />
+                      </Pressable>
                     </View>
                   ))}
                 </View>
@@ -429,7 +501,7 @@ export default function WorkoutScreen() {
                     key={ex.id}
                     onPress={() => {
                       Haptics.selectionAsync().catch(() => {});
-                      setSelectedExercise(ex);
+                      selectExercise(ex);
                     }}
                     style={[
                       styles.exerciseRow,
@@ -483,7 +555,7 @@ export default function WorkoutScreen() {
                       key={`${day.day_index}_${ex.exercise_id}_${idx}`}
                       onPress={() => {
                         const found = exercises.find((item) => item.id === ex.exercise_id);
-                        if (found) setSelectedExercise(found);
+                        if (found) selectExercise(found, ex.rep_low);
                         setSubTabIndex(0);
                       }}
                       style={styles.exerciseRow}
@@ -514,7 +586,7 @@ export default function WorkoutScreen() {
               />
               <Text style={styles.label}>Days per Week</Text>
               <View style={styles.rowGap}>
-                {[3, 4, 5, 6].map((d) => (
+                {[2, 3, 4, 5, 6].map((d) => (
                   <Pressable
                     key={d}
                     onPress={() => setPlanDays(d)}

@@ -13,7 +13,7 @@
     "name": "Incline Dumbbell Press",
     "muscle_group": "chest",
     "equipment": "dumbbell",
-    "pattern": "horizontal_push",
+    "pattern": "incline_push",
     "is_compound": true,
     "is_custom": false
   },
@@ -40,7 +40,7 @@
     "name": "Conventional Deadlift",
     "muscle_group": "back",
     "equipment": "barbell",
-    "pattern": "hinge",
+    "pattern": "deadlift",
     "is_compound": true,
     "is_custom": false
   },
@@ -76,7 +76,7 @@
     "name": "Dumbbell Lateral Raise",
     "muscle_group": "shoulders",
     "equipment": "dumbbell",
-    "pattern": "isolation",
+    "pattern": "lateral_raise",
     "is_compound": false,
     "is_custom": false
   },
@@ -85,7 +85,7 @@
     "name": "Barbell Bicep Curl",
     "muscle_group": "arms",
     "equipment": "barbell",
-    "pattern": "isolation",
+    "pattern": "curl",
     "is_compound": false,
     "is_custom": false
   },
@@ -94,7 +94,7 @@
     "name": "Tricep Rope Pushdown",
     "muscle_group": "arms",
     "equipment": "cable",
-    "pattern": "isolation",
+    "pattern": "triceps",
     "is_compound": false,
     "is_custom": false
   },
@@ -103,6 +103,366 @@
     "name": "Cable Woodchopper / Crunch",
     "muscle_group": "core",
     "equipment": "cable",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000013",
+    "name": "Dumbbell Bench Press",
+    "muscle_group": "chest",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000014",
+    "name": "Incline Barbell Bench Press",
+    "muscle_group": "chest",
+    "equipment": "barbell",
+    "pattern": "incline_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000015",
+    "name": "Machine Chest Press",
+    "muscle_group": "chest",
+    "equipment": "machine",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000016",
+    "name": "Push-Up",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000017",
+    "name": "Parallel Bar Dip",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000018",
+    "name": "Cable Chest Fly",
+    "muscle_group": "chest",
+    "equipment": "cable",
+    "pattern": "fly",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000019",
+    "name": "Lat Pulldown",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000020",
+    "name": "Chin-Up",
+    "muscle_group": "back",
+    "equipment": "bodyweight",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000021",
+    "name": "Seated Cable Row",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000022",
+    "name": "One-Arm Dumbbell Row",
+    "muscle_group": "back",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000023",
+    "name": "Chest-Supported Row",
+    "muscle_group": "back",
+    "equipment": "machine",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000024",
+    "name": "T-Bar Row",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000025",
+    "name": "Leg Press",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000026",
+    "name": "Goblet Squat",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000027",
+    "name": "Hack Squat",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000028",
+    "name": "Front Squat",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000029",
+    "name": "Bulgarian Split Squat",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "lunge",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000030",
+    "name": "Walking Lunge",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "lunge",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000031",
+    "name": "Hip Thrust",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "glute",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000032",
+    "name": "Dumbbell Romanian Deadlift",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000033",
+    "name": "Lying Leg Curl",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "leg_curl",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000034",
+    "name": "Seated Leg Curl",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "leg_curl",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000035",
+    "name": "Leg Extension",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "leg_extension",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000036",
+    "name": "Standing Calf Raise",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "calf",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000037",
+    "name": "Seated Calf Raise",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "calf",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000038",
+    "name": "Dumbbell Shoulder Press",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000039",
+    "name": "Machine Shoulder Press",
+    "muscle_group": "shoulders",
+    "equipment": "machine",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000040",
+    "name": "Cable Lateral Raise",
+    "muscle_group": "shoulders",
+    "equipment": "cable",
+    "pattern": "lateral_raise",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000041",
+    "name": "Rear Delt Dumbbell Fly",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "rear_delt",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000042",
+    "name": "Face Pull",
+    "muscle_group": "shoulders",
+    "equipment": "cable",
+    "pattern": "rear_delt",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000043",
+    "name": "Reverse Pec Deck",
+    "muscle_group": "shoulders",
+    "equipment": "machine",
+    "pattern": "rear_delt",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000044",
+    "name": "Dumbbell Hammer Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "curl",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000045",
+    "name": "Incline Dumbbell Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "curl",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000046",
+    "name": "Cable Curl",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "curl",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000047",
+    "name": "Overhead Cable Triceps Extension",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "triceps",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000048",
+    "name": "Skull Crusher",
+    "muscle_group": "arms",
+    "equipment": "barbell",
+    "pattern": "triceps",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000049",
+    "name": "Hanging Leg Raise",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000050",
+    "name": "Cable Crunch",
+    "muscle_group": "core",
+    "equipment": "cable",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000051",
+    "name": "Plank",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000052",
+    "name": "Ab Wheel Rollout",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
     "pattern": "core",
     "is_compound": false,
     "is_custom": false

@@ -1,5 +1,4 @@
 import * as SQLite from 'expo-sqlite';
-import { SupabaseClient } from '@supabase/supabase-js';
 import { dayTotals, Goal, itemMacros, MacroBreakdown, Sex } from '@pulselife/domain';
 import foodsSeed from './foods-seed.json';
 
@@ -143,15 +142,9 @@ export function ensureSqliteSchema() {
       fat_g REAL NOT NULL,
       created_at TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS sync_queue (
-      id TEXT PRIMARY KEY NOT NULL,
-      entity_type TEXT NOT NULL,
-      op TEXT NOT NULL,
-      payload_json TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      synced_at TEXT
-    );
   `);
+  // The sync queue was removed (the app is fully offline). Drop the leftover table on old installs.
+  db.execSync(`DROP TABLE IF EXISTS sync_queue`);
   // Migration for installs created before kcal_adjustment existed.
   const cols = db.getAllSync<{ name: string }>(`PRAGMA table_info(local_profile)`);
   if (!cols.some((c) => c.name === 'kcal_adjustment')) {
@@ -250,17 +243,7 @@ export function clearUserDataLocal() {
     DELETE FROM local_water_entries;
     DELETE FROM local_todos;
     DELETE FROM local_meal_items;
-    DELETE FROM sync_queue;
   `);
-}
-
-function enqueueSync(entityType: 'water' | 'todo_add' | 'todo_check', op: string, payload: unknown) {
-  ensureSqliteSchema();
-  const id = makeId('sync');
-  db.runSync(
-    `INSERT INTO sync_queue (id, entity_type, op, payload_json, created_at, synced_at) VALUES (?, ?, ?, ?, ?, NULL)`,
-    [id, entityType, op, JSON.stringify(payload), new Date().toISOString()]
-  );
 }
 
 export function getWaterSummaryLocal(dateStr: string, targetMl = 2500): LocalWaterSummary {
@@ -275,6 +258,17 @@ export function getWaterSummaryLocal(dateStr: string, targetMl = 2500): LocalWat
   return { totalMl, targetMl, pct, glasses };
 }
 
+/** Removes the most recent water entry of the day (undo for an accidental tap). */
+export function undoLastWaterLocal(dateStr: string, targetMl = 2500): LocalWaterSummary {
+  ensureSqliteSchema();
+  db.runSync(
+    `DELETE FROM local_water_entries WHERE id = (
+       SELECT id FROM local_water_entries WHERE date_str = ? ORDER BY created_at DESC, id DESC LIMIT 1)`,
+    [dateStr]
+  );
+  return getWaterSummaryLocal(dateStr, targetMl);
+}
+
 export function logWaterLocal(dateStr: string, amountMl: number, targetMl = 2500): LocalWaterSummary {
   ensureSqliteSchema();
   const id = makeId('water');
@@ -283,7 +277,6 @@ export function logWaterLocal(dateStr: string, amountMl: number, targetMl = 2500
     `INSERT INTO local_water_entries (id, date_str, amount_ml, created_at) VALUES (?, ?, ?, ?)`,
     [id, dateStr, amountMl, createdAt]
   );
-  enqueueSync('water', 'insert', { id, date_str: dateStr, amount_ml: amountMl, logged_at: createdAt });
   return getWaterSummaryLocal(dateStr, targetMl);
 }
 
@@ -294,7 +287,47 @@ const DEFAULT_AUTO_TODOS = [
   'Complete Scheduled Training Session',
 ];
 
-export function getTodosLocal(dateStr: string): LocalTodosSummary {
+/**
+ * Facts the "Auto" checklist items are derived from. Auto items are never stored as checked/unchecked:
+ * they are computed from real data every time, so they cannot drift out of sync with what was logged.
+ */
+export interface AutoTodoContext {
+  weighedIn: boolean;
+  proteinG: number;
+  proteinTargetG: number;
+  waterMl: number;
+  waterTargetMl: number;
+  trained: boolean;
+}
+
+function applyAutoContext(items: LocalTodoItem[], ctx?: AutoTodoContext): LocalTodoItem[] {
+  if (!ctx) return items;
+  return items.map((item) => {
+    if (item.kind !== 'auto') return item;
+    switch (Number(item.id.split('_').pop())) {
+      case 0:
+        return { ...item, title: 'Log a weigh-in', checked: ctx.weighedIn };
+      case 1:
+        return {
+          ...item,
+          title: `Hit your protein target (${Math.round(ctx.proteinTargetG)} g)`,
+          checked: ctx.proteinTargetG > 0 && ctx.proteinG >= ctx.proteinTargetG * 0.9,
+        };
+      case 2:
+        return {
+          ...item,
+          title: `Drink ${ctx.waterTargetMl} ml of water`,
+          checked: ctx.waterTargetMl > 0 && ctx.waterMl >= ctx.waterTargetMl,
+        };
+      case 3:
+        return { ...item, title: 'Complete a training session', checked: ctx.trained };
+      default:
+        return item;
+    }
+  });
+}
+
+export function getTodosLocal(dateStr: string, ctx?: AutoTodoContext): LocalTodosSummary {
   ensureSqliteSchema();
   let rows = db.getAllSync<{
     id: string;
@@ -326,13 +359,16 @@ export function getTodosLocal(dateStr: string): LocalTodosSummary {
     ]);
   }
 
-  const items: LocalTodoItem[] = rows.map((r) => ({
-    id: r.id,
-    date_str: r.date_str,
-    title: r.title,
-    kind: r.kind === 'auto' ? 'auto' : 'custom',
-    checked: r.checked === 1,
-  }));
+  const items: LocalTodoItem[] = applyAutoContext(
+    rows.map((r) => ({
+      id: r.id,
+      date_str: r.date_str,
+      title: r.title,
+      kind: r.kind === 'auto' ? ('auto' as const) : ('custom' as const),
+      checked: r.checked === 1,
+    })),
+    ctx
+  );
 
   const total = items.length;
   const completed = items.filter((i) => i.checked).length;
@@ -341,14 +377,19 @@ export function getTodosLocal(dateStr: string): LocalTodosSummary {
   return { items, completed, total, pct };
 }
 
-export function toggleTodoLocal(id: string, nextChecked: boolean, dateStr: string): LocalTodosSummary {
+export function toggleTodoLocal(
+  id: string,
+  nextChecked: boolean,
+  dateStr: string,
+  ctx?: AutoTodoContext
+): LocalTodosSummary {
   ensureSqliteSchema();
-  db.runSync(`UPDATE local_todos SET checked = ? WHERE id = ?`, [nextChecked ? 1 : 0, id]);
-  enqueueSync('todo_check', 'upsert', { todo_id: id, date_str: dateStr, checked: nextChecked });
-  return getTodosLocal(dateStr);
+  // Auto items are derived from logged data and cannot be toggled by hand.
+  db.runSync(`UPDATE local_todos SET checked = ? WHERE id = ? AND kind = 'custom'`, [nextChecked ? 1 : 0, id]);
+  return getTodosLocal(dateStr, ctx);
 }
 
-export function addTodoLocal(dateStr: string, title: string): LocalTodosSummary {
+export function addTodoLocal(dateStr: string, title: string, ctx?: AutoTodoContext): LocalTodosSummary {
   ensureSqliteSchema();
   const id = makeId('todo');
   const createdAt = new Date().toISOString();
@@ -356,100 +397,109 @@ export function addTodoLocal(dateStr: string, title: string): LocalTodosSummary 
     `INSERT INTO local_todos (id, date_str, title, kind, checked, created_at) VALUES (?, ?, ?, 'custom', 0, ?)`,
     [id, dateStr, title.trim(), createdAt]
   );
-  enqueueSync('todo_add', 'insert', { id, date_str: dateStr, title: title.trim() });
-  return getTodosLocal(dateStr);
-}
-
-export function getPendingSyncCount(): number {
-  ensureSqliteSchema();
-  const row = db.getFirstSync<{ cnt: number }>(
-    `SELECT COUNT(*) AS cnt FROM sync_queue WHERE synced_at IS NULL`
-  );
-  return Number(row?.cnt ?? 0);
-}
-
-export async function flushSyncQueue(supabase: SupabaseClient, userId: string): Promise<number> {
-  ensureSqliteSchema();
-  const pending = db.getAllSync<{
-    id: string;
-    entity_type: string;
-    payload_json: string;
-  }>(`SELECT id, entity_type, payload_json FROM sync_queue WHERE synced_at IS NULL ORDER BY created_at ASC`);
-
-  let synced = 0;
-  for (const item of pending) {
-    try {
-      const payload = JSON.parse(item.payload_json);
-      if (item.entity_type === 'water') {
-        const { error } = await supabase.from('water_entries').insert({
-          user_id: userId,
-          amount_ml: payload.amount_ml,
-          logged_at: payload.logged_at,
-        });
-        if (error) continue;
-      } else if (item.entity_type === 'todo_add') {
-        const { error } = await supabase.from('todos').insert({
-          user_id: userId,
-          title: payload.title,
-          kind: 'custom',
-        });
-        if (error) continue;
-      } else if (item.entity_type === 'todo_check') {
-        const { error } = await supabase.from('todo_checks').upsert({
-          user_id: userId,
-          todo_id: payload.todo_id,
-          date: payload.date_str,
-          checked: payload.checked,
-        });
-        if (error) continue;
-      }
-
-      db.runSync(`UPDATE sync_queue SET synced_at = ? WHERE id = ?`, [new Date().toISOString(), item.id]);
-      synced += 1;
-    } catch {
-      // Leave in sync_queue for next online flush
-    }
-  }
-  return synced;
+  return getTodosLocal(dateStr, ctx);
 }
 
 let foodsSeeded = false;
 function ensureFoodsSeeded() {
   ensureSqliteSchema();
   if (foodsSeeded) return;
-  const countRow = db.getFirstSync<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM local_foods`);
-  if (Number(countRow?.cnt ?? 0) === 0) {
+  // Upsert the bundled catalog on every launch (once per process) so corrections and additions in app
+  // updates reach existing installs. User-created foods have source 'custom' / ids 'custom_*' and are never touched.
+  db.withTransactionSync(() => {
     for (const f of foodsSeed as any[]) {
       db.runSync(
-        `INSERT OR IGNORE INTO local_foods (id, name, brand, barcode, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, serving_g, source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO local_foods (id, name, brand, barcode, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, serving_g, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name, brand = excluded.brand, barcode = excluded.barcode,
+           per_100g_kcal = excluded.per_100g_kcal, per_100g_protein = excluded.per_100g_protein,
+           per_100g_carb = excluded.per_100g_carb, per_100g_fat = excluded.per_100g_fat,
+           serving_g = excluded.serving_g, source = excluded.source`,
         [
           f.id,
           f.name,
-          f.brand || 'USDA',
+          f.brand || 'Generic',
           f.barcode || null,
           Number(f.per_100g_kcal),
           Number(f.per_100g_protein),
           Number(f.per_100g_carb),
           Number(f.per_100g_fat),
           Number(f.serving_g || 100),
-          f.source || 'usda',
+          f.source || 'reference',
         ]
       );
     }
-  }
+  });
   foodsSeeded = true;
 }
 
+/** Every word of the query must appear in the name or brand ("chicken cooked" finds "Chicken breast, cooked"). */
 export function searchFoodsLocal(query: string): LocalFood[] {
   ensureFoodsSeeded();
-  const q = `%${query.trim()}%`;
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+  const where = tokens.map(() => `(LOWER(name) LIKE ? OR LOWER(brand) LIKE ?)`).join(' AND ');
+  const params: string[] = [];
+  tokens.forEach((t) => params.push(`%${t}%`, `%${t}%`));
+  const first = tokens[0] ?? '';
   return db.getAllSync<LocalFood>(
-    query.trim()
-      ? `SELECT * FROM local_foods WHERE name LIKE ? OR brand LIKE ? ORDER BY name ASC LIMIT 30`
-      : `SELECT * FROM local_foods ORDER BY name ASC LIMIT 30`,
-    query.trim() ? [q, q] : []
+    `SELECT * FROM local_foods ${where ? `WHERE ${where}` : ''}
+     ORDER BY (source = 'custom') DESC, (LOWER(name) LIKE ?) DESC, name ASC LIMIT 80`,
+    [...params, `${first}%`]
   );
+}
+
+export interface CustomFoodInput {
+  name: string;
+  barcode?: string | null;
+  per_100g_kcal: number;
+  per_100g_protein: number;
+  per_100g_carb: number;
+  per_100g_fat: number;
+  serving_g?: number;
+}
+
+/** Saves a user-defined food so it can be searched, scanned and reused offline. Idempotent for identical entries. */
+export function saveCustomFoodLocal(input: CustomFoodInput): LocalFood {
+  ensureFoodsSeeded();
+  const name = input.name.trim();
+  const barcode = input.barcode ? input.barcode.replace(/\D/g, '') || null : null;
+  const existing = db.getFirstSync<LocalFood>(
+    `SELECT * FROM local_foods WHERE source = 'custom' AND LOWER(name) = ? AND per_100g_kcal = ? AND per_100g_protein = ?
+       AND per_100g_carb = ? AND per_100g_fat = ? LIMIT 1`,
+    [name.toLowerCase(), input.per_100g_kcal, input.per_100g_protein, input.per_100g_carb, input.per_100g_fat]
+  );
+  if (existing) {
+    if (barcode && !existing.barcode) {
+      db.runSync(`UPDATE local_foods SET barcode = ? WHERE id = ?`, [barcode, existing.id]);
+      return { ...existing, barcode };
+    }
+    return existing;
+  }
+  const food: LocalFood = {
+    id: makeId('custom'),
+    name,
+    brand: 'My foods',
+    barcode,
+    per_100g_kcal: input.per_100g_kcal,
+    per_100g_protein: input.per_100g_protein,
+    per_100g_carb: input.per_100g_carb,
+    per_100g_fat: input.per_100g_fat,
+    serving_g: Math.max(1, input.serving_g ?? 100),
+    source: 'custom',
+  };
+  db.runSync(
+    `INSERT INTO local_foods (id, name, brand, barcode, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, serving_g, source)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [food.id, food.name, food.brand, food.barcode, food.per_100g_kcal, food.per_100g_protein, food.per_100g_carb, food.per_100g_fat, food.serving_g, food.source]
+  );
+  return food;
+}
+
+/** Only user-created foods can be deleted; logged diary entries keep their own copy of the macros. */
+export function deleteCustomFoodLocal(id: string) {
+  ensureFoodsSeeded();
+  db.runSync(`DELETE FROM local_foods WHERE id = ? AND source = 'custom'`, [id]);
 }
 
 export function lookupBarcodeLocal(barcode: string): LocalFood | null {
@@ -584,13 +634,19 @@ export interface OfflineSnapResult {
 }
 
 const SNAP_STOPWORDS = new Set([
-  'the', 'with', 'and', 'some', 'of', 'a', 'an', 'cooked', 'fresh', 'plain', 'big', 'small', 'large', 'cup', 'cups',
-  'grams', 'gram', 'bowl', 'plate', 'piece', 'pieces', 'slice', 'slices',
+  'the', 'with', 'and', 'some', 'of', 'a', 'an', 'plain', 'big', 'small', 'large', 'medium', 'cup', 'cups',
+  'grams', 'gram', 'bowl', 'plate', 'piece', 'pieces', 'slice', 'slices', 'glass', 'glasses', 'serving', 'servings',
 ]);
 
+/** "eggs" -> "egg", "tomatoes" -> "tomato", "bananas" -> "banana" (good enough for matching names). */
+function stem(word: string): string {
+  return word.length > 3 ? word.replace(/(?:es|s)$/, '') : word;
+}
+
 /**
- * Text-only, offline meal parser: splits "200g chicken breast, rice + broccoli" into parts and
+ * Text-only, offline meal parser: splits "200g chicken breast, 2 eggs + rice" into parts and
  * matches each to the local food DB by word overlap. It does NOT look at photos.
+ * Supports explicit grams ("200g rice") and counts ("2 eggs" = 2 x the food's serving size).
  * Parts with no match are returned in `unmatched` instead of being silently mapped to a random food.
  */
 export function analyzeMealTextOffline(query: string): OfflineSnapResult {
@@ -608,18 +664,30 @@ export function analyzeMealTextOffline(query: string): OfflineSnapResult {
   parts.forEach((part, idx) => {
     const lower = part.toLowerCase();
     const gramMatch = lower.match(/(\d+(?:\.\d+)?)\s*g(?:rams?)?\b/);
-    const grams = gramMatch ? Math.min(2000, Math.max(10, Number(gramMatch[1]))) : 120;
+    // A leading bare number that is not a weight/volume unit means a count: "2 eggs", "3 bananas".
+    const countMatch = gramMatch ? null : lower.match(/^\s*(\d+(?:\.\d+)?)\s+(?!ml\b|kg\b|oz\b|g\b)[a-z]/);
     const words = lower
-      .replace(/\d+(?:\.\d+)?\s*g(?:rams?)?\b/g, ' ')
+      .replace(/\d+(?:\.\d+)?\s*(?:g(?:rams?)?|ml|kg|oz)?\b/g, ' ')
       .split(/[^a-z]+/)
-      .filter((w) => w.length > 2 && !SNAP_STOPWORDS.has(w));
+      .filter((w) => w.length > 2 && !SNAP_STOPWORDS.has(w))
+      .map(stem);
 
     let best: LocalFood | null = null;
     let bestScore = 0;
     for (const f of allFoods) {
       const name = f.name.toLowerCase();
-      const score = words.reduce((acc, w) => acc + (name.includes(w) ? 1 : 0), 0);
-      if (score > bestScore || (score === bestScore && score > 0 && best && f.name.length < best.name.length)) {
+      // +1 for a substring hit, +1 more if it is a whole word ("oats" must not prefer "oatmeal").
+      const score = words.reduce(
+        (acc, w) => acc + (name.includes(w) ? 1 : 0) + (new RegExp(`\\b${w}(?:e?s)?\\b`).test(name) ? 1 : 0),
+        0
+      );
+      const better =
+        score > bestScore ||
+        (score === bestScore && score > 0 && best !== null &&
+          ((f.source === 'custom') !== (best.source === 'custom')
+            ? f.source === 'custom'
+            : f.name.length < best.name.length));
+      if (better) {
         best = f;
         bestScore = score;
       }
@@ -629,9 +697,19 @@ export function analyzeMealTextOffline(query: string): OfflineSnapResult {
       unmatched.push(part);
       return;
     }
-    // Confidence gate: explicit grams + every word matched = high; otherwise ask the user to confirm.
-    const coverage = words.length ? bestScore / words.length : 0;
-    const confidence = gramMatch && coverage >= 0.5 ? 0.92 : 0.62;
+
+    let grams = 120;
+    let explicit = false;
+    if (gramMatch) {
+      grams = Math.min(2000, Math.max(10, Number(gramMatch[1])));
+      explicit = true;
+    } else if (countMatch) {
+      grams = Math.min(2000, Math.max(10, Math.round(Number(countMatch[1]) * (best.serving_g || 100))));
+      explicit = true;
+    }
+    // Confidence gate: explicit amount and most words matched = high; otherwise ask the user to confirm.
+    const coverage = words.length ? bestScore / (words.length * 2) : 0;
+    const confidence = explicit && coverage >= 0.5 ? (gramMatch ? 0.92 : 0.8) : 0.62;
     candidates.push({
       id: makeId(`cand_${idx}`),
       ai_name: part,

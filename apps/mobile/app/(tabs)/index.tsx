@@ -13,7 +13,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useNetworkState } from 'expo-network';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { Goal } from '@pulselife/domain';
 import { CalorieDonut } from '../../components/CalorieDonut';
@@ -21,16 +20,23 @@ import { formatReadableDate, getTodayDateStr, shiftDateStr } from '../../lib/dat
 import {
   addTodoLocal,
   getDayMealsLocal,
-  getPendingSyncCount,
   getTodosLocal,
   getWaterSummaryLocal,
+  undoLastWaterLocal,
   LocalTodosSummary,
   LocalWaterSummary,
   logWaterLocal,
   toggleTodoLocal,
 } from '../../lib/sqlite';
-import { getActivePlanLocal, getNextPlanDayLocal, getWeightTrendLocal } from '../../lib/sqlite-fitness';
-import { computeTargets } from '../../lib/targets';
+import {
+  getActivePlanLocal,
+  getNextPlanDayLocal,
+  getWeightTrendLocal,
+  hasWeighInOn,
+  hasWorkoutOn,
+} from '../../lib/sqlite-fitness';
+import { computeTargets, waterTargetMl } from '../../lib/targets';
+import { useTodayRollover } from '../../lib/useTodayRollover';
 import { useProfile } from '../../lib/profile-context';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
 
@@ -42,16 +48,14 @@ function loadNextPlanDay(goal: Goal): string {
 export default function TodayScreen() {
   const router = useRouter();
   const { profile } = useProfile();
-  const networkState = useNetworkState();
-  const isOnline = networkState.isConnected !== false && networkState.isInternetReachable !== false;
   const [remindersOn, setRemindersOn] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateStr());
   const [newTodoInput, setNewTodoInput] = useState('');
+  useTodayRollover(selectedDate, setSelectedDate);
 
   // Local-first expo-sqlite state (never fetch-on-mount for water & todos)
   const [water, setWater] = useState<LocalWaterSummary>(() => getWaterSummaryLocal(selectedDate));
   const [todos, setTodos] = useState<LocalTodosSummary>(() => getTodosLocal(selectedDate));
-  const [pendingSync, setPendingSync] = useState<number>(() => getPendingSyncCount());
 
   // Deterministic targets from @pulselife/domain using local profile
   const wKg = profile?.weightKg ?? 78;
@@ -93,48 +97,64 @@ export default function TodayScreen() {
     setRemindersOn(next);
   };
 
-  // Re-read local SQLite synchronously whenever selectedDate changes or screen focuses
-  useEffect(() => {
-    setWater(getWaterSummaryLocal(selectedDate));
-    setTodos(getTodosLocal(selectedDate));
-    setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
+  const waterTarget = waterTargetMl(wKg);
+  const proteinTargetG = defaultMacros.protein_g;
+
+  // Re-read everything for the selected date from local SQLite (cheap, synchronous).
+  const refreshAll = useCallback(() => {
+    const totals = getDayMealsLocal(selectedDate).dayTotals;
+    const w = getWaterSummaryLocal(selectedDate, waterTarget);
+    setMealTotals(totals);
+    setWater(w);
+    setTodos(
+      getTodosLocal(selectedDate, {
+        weighedIn: hasWeighInOn(selectedDate),
+        proteinG: totals.protein_g,
+        proteinTargetG,
+        waterMl: w.totalMl,
+        waterTargetMl: waterTarget,
+        trained: hasWorkoutOn(selectedDate),
+      })
+    );
     setWeightSummary(getWeightTrendLocal(goalVal, wKg));
     setNextPlanDay(loadNextPlanDay(goalVal));
-    setPendingSync(getPendingSyncCount());
-  }, [selectedDate, goalVal, wKg]);
+  }, [selectedDate, goalVal, wKg, waterTarget, proteinTargetG]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
 
   useFocusEffect(
     useCallback(() => {
-      setMealTotals(getDayMealsLocal(selectedDate).dayTotals);
-      setWater(getWaterSummaryLocal(selectedDate));
-      setTodos(getTodosLocal(selectedDate));
-      setWeightSummary(getWeightTrendLocal(goalVal, wKg));
-      setNextPlanDay(loadNextPlanDay(goalVal));
-    }, [selectedDate, goalVal, wKg])
+      refreshAll();
+    }, [refreshAll])
   );
 
   const handleLogWater = (ml: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    const updated = logWaterLocal(selectedDate, ml);
-    setWater(updated);
-    setPendingSync(getPendingSyncCount());
+    logWaterLocal(selectedDate, ml, waterTarget);
+    refreshAll();
+  };
+
+  const handleUndoWater = () => {
+    Haptics.selectionAsync().catch(() => {});
+    undoLastWaterLocal(selectedDate, waterTarget);
+    refreshAll();
   };
 
   const handleToggleTodo = (id: string, currentChecked: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const updated = toggleTodoLocal(id, !currentChecked, selectedDate);
-    setTodos(updated);
-    setPendingSync(getPendingSyncCount());
+    toggleTodoLocal(id, !currentChecked, selectedDate);
+    refreshAll();
   };
 
   const handleAddTodo = () => {
     const trimmed = newTodoInput.trim();
     if (!trimmed) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    const updated = addTodoLocal(selectedDate, trimmed);
-    setTodos(updated);
+    addTodoLocal(selectedDate, trimmed);
+    refreshAll();
     setNewTodoInput('');
-    setPendingSync(getPendingSyncCount());
   };
 
   const calPct = Math.min(100, Math.round((consumedKcal / defaultTargetKcal) * 100));
@@ -150,10 +170,8 @@ export default function TodayScreen() {
           {/* Status & Reminders Bar */}
           <View style={styles.statusRow}>
             <View style={styles.statusChip}>
-              <View style={[styles.statusDot, { backgroundColor: isOnline ? '#10B981' : '#F59E0B' }]} />
-              <Text style={styles.statusText}>
-                {isOnline ? 'Online' : 'Offline'} · {pendingSync} queued
-              </Text>
+              <View style={[styles.statusDot, { backgroundColor: '#10B981' }]} />
+              <Text style={styles.statusText}>Private · stored on this device</Text>
             </View>
             <Pressable
               onPress={handleToggleReminders}
@@ -307,6 +325,12 @@ export default function TodayScreen() {
                 <Ionicons name="add" size={16} color={colors.slate.primary} />
                 <Text style={styles.waterAddText}>+500 ml (Bottle)</Text>
               </Pressable>
+              {water.totalMl > 0 && (
+                <Pressable onPress={handleUndoWater} style={styles.waterAddBtn} accessibilityLabel="Undo last water entry">
+                  <Ionicons name="arrow-undo" size={16} color={colors.slate.primary} />
+                  <Text style={styles.waterAddText}>Undo</Text>
+                </Pressable>
+              )}
             </View>
           </View>
 
@@ -319,11 +343,6 @@ export default function TodayScreen() {
                   Habits & Recovery ({todos.completed}/{todos.total})
                 </Text>
               </View>
-              {pendingSync > 0 && (
-                <View style={styles.syncBadge}>
-                  <Text style={styles.syncBadgeText}>{pendingSync} queued</Text>
-                </View>
-              )}
             </View>
 
             <View style={styles.todoList}>
@@ -331,6 +350,7 @@ export default function TodayScreen() {
                 <Pressable
                   key={item.id}
                   onPress={() => handleToggleTodo(item.id, item.checked)}
+                  disabled={item.kind === 'auto'}
                   style={styles.todoRow}
                 >
                   <Ionicons
@@ -636,10 +656,12 @@ const styles = StyleSheet.create({
   },
   waterBtnRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   waterAddBtn: {
     flex: 1,
+    minWidth: 100,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -650,17 +672,6 @@ const styles = StyleSheet.create({
   },
   waterAddText: {
     fontSize: 12,
-    fontWeight: '800',
-    color: colors.slate.primary,
-  },
-  syncBadge: {
-    backgroundColor: colors.accent.yellow,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  syncBadgeText: {
-    fontSize: 10,
     fontWeight: '800',
     color: colors.slate.primary,
   },

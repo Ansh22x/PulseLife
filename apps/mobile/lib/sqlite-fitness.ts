@@ -23,7 +23,8 @@ export function ensureFitnessSchema() {
       name TEXT NOT NULL,
       muscle_group TEXT NOT NULL,
       is_compound INTEGER NOT NULL DEFAULT 0,
-      equipment TEXT NOT NULL
+      equipment TEXT NOT NULL,
+      pattern TEXT
     );
     CREATE TABLE IF NOT EXISTS local_workout_sessions (
       id TEXT PRIMARY KEY NOT NULL,
@@ -61,6 +62,11 @@ export function ensureFitnessSchema() {
       note TEXT
     );
   `);
+  // Migration: exercises gained a movement `pattern` (used by the plan generator).
+  const exCols = db.getAllSync<{ name: string }>(`PRAGMA table_info(local_exercises)`);
+  if (!exCols.some((c) => c.name === 'pattern')) {
+    db.execSync(`ALTER TABLE local_exercises ADD COLUMN pattern TEXT`);
+  }
   // Earlier builds injected 14 fake demo weigh-ins (id wt_seed_*) into every install. Remove them.
   db.runSync(`DELETE FROM local_weight_entries WHERE id LIKE 'wt_seed_%'`);
   fitnessSchemaReady = true;
@@ -87,13 +93,18 @@ let exercisesSeeded = false;
 export function getExercisesLocal(): ExerciseItem[] {
   ensureFitnessSchema();
   if (!exercisesSeeded) {
-    // INSERT OR IGNORE every launch (cheap) so exercises added in app updates reach existing installs.
-    for (const ex of exercisesSeed as any[]) {
-      db.runSync(
-        `INSERT OR IGNORE INTO local_exercises (id, name, muscle_group, is_compound, equipment) VALUES (?, ?, ?, ?, ?)`,
-        [ex.id, ex.name, ex.muscle_group, ex.is_compound ? 1 : 0, ex.equipment]
-      );
-    }
+    // Upsert the bundled catalog every launch (once per process) so new exercises, renames and pattern
+    // tags in app updates reach existing installs. Logged sets keep their own copy of the exercise name.
+    db.withTransactionSync(() => {
+      for (const ex of exercisesSeed as any[]) {
+        db.runSync(
+          `INSERT INTO local_exercises (id, name, muscle_group, is_compound, equipment, pattern) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET name = excluded.name, muscle_group = excluded.muscle_group,
+             is_compound = excluded.is_compound, equipment = excluded.equipment, pattern = excluded.pattern`,
+          [ex.id, ex.name, ex.muscle_group, ex.is_compound ? 1 : 0, ex.equipment, ex.pattern ?? null]
+        );
+      }
+    });
     exercisesSeeded = true;
   }
   const rows = db.getAllSync<{
@@ -102,6 +113,7 @@ export function getExercisesLocal(): ExerciseItem[] {
     muscle_group: string;
     is_compound: number;
     equipment: string;
+    pattern: string | null;
   }>(`SELECT * FROM local_exercises ORDER BY is_compound DESC, name ASC`);
 
   return rows.map((r) => ({
@@ -110,6 +122,7 @@ export function getExercisesLocal(): ExerciseItem[] {
     muscle_group: r.muscle_group,
     is_compound: r.is_compound === 1,
     equipment: r.equipment,
+    pattern: r.pattern ?? undefined,
   }));
 }
 
@@ -144,7 +157,57 @@ export function getActiveSessionLocal(): LocalWorkoutSession | null {
     `SELECT * FROM local_workout_sets WHERE session_id = ? ORDER BY completed_at ASC`,
     [sess.id]
   );
+  // A session left open for over 12 hours was forgotten, not still running: close it at its last set
+  // (or drop it if nothing was logged) so it cannot swallow tomorrow's workout.
+  if (Date.now() - new Date(sess.started_at).getTime() > STALE_SESSION_MS) {
+    if (sets.length === 0) {
+      db.runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sess.id]);
+    } else {
+      db.runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ?`, [
+        sets[sets.length - 1].completed_at,
+        sess.id,
+      ]);
+    }
+    return null;
+  }
   return { ...sess, sets };
+}
+
+const STALE_SESSION_MS = 12 * 60 * 60 * 1000;
+
+/** Deletes one logged set and renumbers the remaining sets of that exercise in the session. */
+export function deleteSetLocal(setId: string): LocalWorkoutSession | null {
+  ensureFitnessSchema();
+  const row = db.getFirstSync<{ session_id: string; exercise_id: string }>(
+    `SELECT session_id, exercise_id FROM local_workout_sets WHERE id = ?`,
+    [setId]
+  );
+  if (!row) return getActiveSessionLocal();
+  db.runSync(`DELETE FROM local_workout_sets WHERE id = ?`, [setId]);
+  const remaining = db.getAllSync<{ id: string }>(
+    `SELECT id FROM local_workout_sets WHERE session_id = ? AND exercise_id = ? ORDER BY completed_at ASC, id ASC`,
+    [row.session_id, row.exercise_id]
+  );
+  remaining.forEach((r, i) => db.runSync(`UPDATE local_workout_sets SET set_index = ? WHERE id = ?`, [i + 1, r.id]));
+  return getActiveSessionLocal();
+}
+
+/** Did the user log a weigh-in on this local date (YYYY-MM-DD)? */
+export function hasWeighInOn(dateStr: string): boolean {
+  ensureFitnessSchema();
+  return !!db.getFirstSync(`SELECT 1 AS x FROM local_weight_entries WHERE logged_at = ? LIMIT 1`, [dateStr]);
+}
+
+/** Was at least one set logged on this local date? (Local-day range converted to UTC for the ISO timestamps.) */
+export function hasWorkoutOn(dateStr: string): boolean {
+  ensureFitnessSchema();
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const start = new Date(y, m - 1, d).toISOString();
+  const end = new Date(y, m - 1, d + 1).toISOString();
+  return !!db.getFirstSync(
+    `SELECT 1 AS x FROM local_workout_sets WHERE completed_at >= ? AND completed_at < ? LIMIT 1`,
+    [start, end]
+  );
 }
 
 export function startSessionLocal(): LocalWorkoutSession {

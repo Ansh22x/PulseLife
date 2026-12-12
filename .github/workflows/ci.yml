@@ -20,4 +20,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile || pnpm install
       - run: pnpm -r test
+      - run: pnpm --filter @pulselife/domain typecheck
+      - run: pnpm --filter @pulselife/mobile typecheck
       - run: pnpm --filter @pulselife/web build

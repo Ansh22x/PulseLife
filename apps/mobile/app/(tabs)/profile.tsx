@@ -11,13 +11,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useNetworkState } from 'expo-network';
 import { Goal, Sex } from '@pulselife/domain';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { useProfile } from '../../lib/profile-context';
 import { computeTargets, parseDecimal, validateBiometrics } from '../../lib/targets';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
-import { getPendingSyncCount } from '../../lib/sqlite';
 
 export default function ProfileScreen() {
   const { profile, saveProfile, resetProfile } = useProfile();
@@ -30,9 +28,6 @@ export default function ProfileScreen() {
   const [goal, setGoal] = useState<Goal>(profile?.goal ?? 'lose');
   const [activityFactor, setActivityFactor] = useState<number>(profile?.activityFactor ?? 1.55);
   const [remindersOn, setRemindersOn] = useState(false);
-  const [pendingSync, setPendingSync] = useState(() => getPendingSyncCount());
-  const networkState = useNetworkState();
-  const isOnline = networkState.isConnected !== false && networkState.isInternetReachable !== false;
 
   useEffect(() => {
     getDailyRemindersEnabled().then(setRemindersOn);
@@ -40,7 +35,6 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setPendingSync(getPendingSyncCount());
       getDailyRemindersEnabled().then(setRemindersOn);
     }, [])
   );
@@ -279,13 +273,11 @@ export default function ProfileScreen() {
 
         {/* Offline & Serverless Status Card */}
         <View style={styles.card}>
-          <Text style={styles.kicker}>OFFLINE & SERVERLESS</Text>
-          <Text style={styles.sectionTitle}>Local SQLite Storage</Text>
+          <Text style={styles.kicker}>PRIVATE & OFFLINE</Text>
+          <Text style={styles.sectionTitle}>Stored on this device</Text>
           <Text style={styles.sub}>
-            Network: {isOnline ? 'Online' : 'Offline'} · Local Sync Queue: {pendingSync} item(s)
-          </Text>
-          <Text style={styles.sub}>
-            All biometrics, meals, workouts, plans, and weight logs persist locally in expo-sqlite with zero login required.
+            PulseLife works fully offline. Your profile, meals, workouts, plans and weigh-ins live only in this
+            phone's local database; nothing is uploaded and no account is needed. Deleting the app deletes your data.
           </Text>
         </View>
       </ScrollView>

@@ -1,53 +1,57 @@
 # PulseLife code review (mobile branch)
 
-Static review + targeted fixes. The app was **not** run on a device/emulator (no RN toolchain in the review
-environment). Domain math was verified by running it in Node; the rest was syntax-checked and type-checked with
-third-party modules stubbed. **Please run on a device and walk the manual checklist below.**
+Static review + fixes in two rounds. The app was **not** run on a device/emulator (no React Native toolchain in
+the review environment). What *was* verified by running code: all domain math (profiles, macros, trend, planner),
+the meal-text parser, and the food-data energy audit. The rest was syntax-checked and type-checked with third-party
+modules stubbed. **Run `pnpm install` (the lockfile is stale after dependency removals), then walk the manual
+checklist at the bottom on a real device.**
 
-## Fixed in this patch
+Product decisions applied in round 2: **the app is fully offline** (sync/sign-in removed, no network lookups).
 
-| # | Severity | Problem | Fix |
-|---|----------|---------|-----|
-| 1 | Critical | `macroSplit` threw "Macro sum invariant violated" for realistic profiles (e.g. 120 kg, 140 cm, 76 y, sedentary, lose). It runs during render on Today/Nutrition/Profile/onboarding, so the app crashed on every launch once such a profile was saved. 32,167 of ~135k grid profiles threw. | Protein/fat are scaled to fit the budget (carbs floor at 0). 0 throws across 168k profiles, max deviation 0.2 kcal. Regression tests added. |
-| 2 | High | Profile inputs were unvalidated; preview clamped values but Save stored raw ones (7.8 kg, 1.75 cm accepted). | `lib/targets.ts`: `validateBiometrics`, `parseDecimal` (comma decimals), `computeTargets` (clamped, never throws). Used by all 4 screens. |
-| 3 | High | Every user got 14 fake demo weigh-ins (82.8 -> 81.2 kg); deleting all entries re-seeded them. | Seeding removed; legacy `wt_seed_*` rows deleted on upgrade; starting weight from onboarding becomes the first real entry. |
-| 4 | High | "Apply calorie adjustment" did nothing (`saveProfile({...profile})`), Undo restored the same goal, and a "Test -125 kcal" debug button was shown. | Adjustment persisted in `local_profile.kcal_adjustment` (migrated), applied through `computeTargets` with the safety floor, real Undo, 14-day cooldown so it cannot stack. |
-| 5 | Med | Weight trend assumed one entry per day; weekly rate/"2 weeks off track" used entry counts. Multiple same-day entries skewed EMA. | One entry per day (upsert); `weeklyRateByDate` uses real elapsed days; honest reason text ("need 14 days"). |
-| 6 | Med | Meal parser split on the substring "and" ("sandwich", "salad"), and silently mapped unknown foods to a random DB item. | Word-boundary split, word-overlap matching, unmatched items reported to the user. |
-| 7 | Med | "AI Meal Snap" ignored the photo entirely and ran the text parser on prefilled sample text. | Renamed "Meal Snap", no prefilled text, photo is reference-only and the UI says so. (Real photo analysis still open, see below.) |
-| 8 | Med | Barcode lookup failed for the same product on iOS vs Android (UPC-A vs EAN-13 with leading 0); non-digits not stripped. | Normalised lookup. |
-| 9 | Med | Exercise "ghost sets" showed the *current* session after the first logged set. | Ghost comes from the previous session. |
-| 10 | Med | Rest timer froze/drifted when backgrounded; double alert (banner + notification) in foreground. | Absolute end-time countdown; foreground completion cancels the pending notification. |
-| 11 | Med | Invalid set input still created an empty workout session; empty sessions were kept forever. | Validate first; empty sessions are deleted on finish. |
-| 12 | Med | Default plan was always "gain / 4 day" and Today always showed day 1. | Default uses profile goal; Today rotates through plan days by completed sessions. |
-| 13 | Med | "Reset profile" left old meals/weights/workouts, which the next profile inherited. | Reset wipes all user data (alert text updated). |
-| 14 | Med | Android 13+: notification permission prompt never appears without a channel. | Channel created before requesting permission. |
-| 15 | Med | `lib/supabase.ts` threw at import with empty env vars; Expo Router evaluates every route module in release builds, so this can crash launch. | Placeholder fallback + `isSupabaseConfigured`. |
-| 16 | Low | Root gate navigated before the navigator mounted. | Waits for `useRootNavigationState().key`. |
-| 17 | Low | Activity level could not be changed after onboarding. | Selector added to Profile. |
-| 18 | Low | Deprecated core `SafeAreaView`; unused template `App.tsx`; exercise seed only inserted on empty table. | Swapped to `react-native-safe-area-context`; removed `App.tsx`; seed upserts every launch. |
+## Round 1 - critical correctness fixes
 
-## Still open (needs a product decision or more work)
+| Problem | Fix |
+|---|---|
+| `macroSplit` threw for realistic profiles (e.g. 120 kg / 140 cm / 76 y / sedentary / lose) and runs during render, so the app crashed on every launch once such a profile was saved. | Scales protein/fat to the budget; 0 throws over 842k profile+adjustment combinations; regression tests. |
+| Profile inputs unvalidated (7.8 kg, 1.75 cm accepted); preview clamped but Save stored raw. | `lib/targets.ts`: `validateBiometrics`, `parseDecimal`, crash-proof `computeTargets`. |
+| 14 fake demo weigh-ins injected for every user (and re-injected after deleting all). | Removed; legacy rows deleted on upgrade; onboarding weight becomes the first real entry. |
+| "Apply calorie adjustment" did nothing. | Persisted adjustment, safety floor, real undo, 14-day cooldown. |
+| Trend/weekly-rate assumed daily entries. | One entry per day, date-aware `weeklyRateByDate`. |
+| Meal parser split "sandwich" at "and"; unknown foods mapped to random food. | Word-boundary parsing, scored matching, unmatched items reported. |
+| Barcode UPC-A vs EAN-13 mismatch; ghost sets showed the current session; rest timer froze in background and double-alerted; invalid set created empty session; reset left old data; Android 13 notification prompt; root-gate navigation race; deprecated `SafeAreaView`. | Fixed (see git history / patch). |
 
-1. **No real photo analysis.** `apps/web` has `/api/meals/analyze`, but mobile never calls it. Options: call it when online (needs a hosted API + auth), or an on-device/remote vision model.
-2. **Food database is 22 items** and unknown barcodes dead-end. Integrate Open Food Facts / USDA lookup and "save custom food".
-3. **Sync is dead code.** Nothing calls `flushSyncQueue`; the sign-in screen is unreachable (the gate redirects away); the queue grows forever while the UI says "N queued". Either wire it up (and map local todo ids) or remove the queue and Online chip. Also drop `usesAppleSignIn`/`expo-apple-authentication` if auth stays unused.
-4. **Planner** (`packages/domain/src/planner.ts`): hardcoded exercise names, ignores goal and experience, clamps <3 days to 3, `findEx` silently falls back to the first exercise, and 12 exercises (1 core, 2 legs) cannot meet the 10-20 sets/muscle/week it claims. "Start Workout" does not preload the plan day's exercises.
-5. "Auto" checklist items never auto-complete (water, protein, workout, weigh-in).
-6. No undo/delete for water entries; water target fixed at 2500 ml. Workout sets cannot be edited or deleted; sessions never auto-close.
-7. Today's selected date does not roll over at midnight if the app stays open.
-8. "7-DAY EMA" label is really alpha=0.1 (~19-day span); the +/-0.4 kg band is decorative, not statistical.
-9. Protein is computed from total body weight (very high for heavy users); raw vs cooked food ambiguity; "2 eggs" quantities are not parsed.
-10. CI does not typecheck the mobile app (`pnpm --filter @pulselife/mobile typecheck`) and has no mobile tests.
-11. `expo.autolinking.exclude: ["react-native-skia"]` does not match the real package name (`@shopify/react-native-skia`); remove or fix.
+## Round 2 - this patch
+
+| Area | Change |
+|---|---|
+| **Sync removed** | Deleted sync queue, `flushSyncQueue`, Supabase client, unreachable sign-in screen, Online/"queued" UI. Dropped deps `@pulselife/supabase`, `expo-apple-authentication`, `expo-auth-session`, `expo-web-browser`, `expo-network`, plus unused `expo-crypto`, `victory-native`, `datetimepicker`; removed `usesAppleSignIn`, the bogus Skia autolinking exclude. Old installs drop the `sync_queue` table. |
+| **Food database** | 22 -> 105 foods (meats, fish, dairy, grains, legumes, vegetables, fruits, nuts, oils, common prepared foods, South Asian staples). **Fixed a data error: "Chicken breast, raw" carried cooked values (165 kcal/31 g protein; raw is ~120/22.5).** Placeholder barcodes removed. Catalog is upserted on every launch so corrections reach existing installs. All values pass an energy-consistency audit (kcal vs 4P+4C+9F; only beer differs, due to alcohol). Values are approximate reference figures (USDA / standard tables); users should treat packaged products as authoritative. |
+| **Custom foods** | Custom foods are now saved, searchable, scannable offline, and deletable (long-press). Unknown barcode -> "Add this product manually" attaches the barcode so the next scan finds it. Multi-word search ("chicken cooked"). |
+| **Meal Snap parser** | Understands counts ("2 eggs", "3 bananas" = count x serving), plurals, whole-word preference ("oats" no longer picks "oatmeal", a 5x calorie error). Still text-only by design; the UI says so. |
+| **Planner rewrite** | `buildDeterministicSplit` now builds plans from movement-pattern slots instead of hardcoded names. 2-6 day splits; goal sets rep ranges (cut = heavier, bulk = more reps); experience sets weekly volume bands; weekly sets balanced per muscle group (chest/back/legs/shoulders always 10-20, verified for 45 split/goal/level combinations on both the 12- and 52-exercise catalogs); compounds first and never trimmed below 3 sets; never substitutes an unrelated exercise (the old planner put **Bench Press into the "core" slot** whenever "Hanging Leg Raise" was missing from the catalog). Equipment filter supported. Web test expectations (labels, volume ranges) still hold. |
+| **Exercise catalog** | 12 -> 52 exercises with movement-pattern tags; upserted on every launch. |
+| **Workout screen** | New "Up next" card shows the plan's next day (rotates by completed sessions) with per-exercise set progress; tapping an exercise selects it and pre-fills weight/reps from last time. Plan generator offers 2-6 days. Logged sets can be deleted (numbering updates). Sessions left open >12 h are auto-closed. |
+| **Checklist & water** | "Auto" items are now derived from real data (weigh-in logged, protein >= 90% of target, water target reached, workout logged) and cannot drift or be toggled by hand. Water target is ~35 ml/kg (was fixed 2,500 ml); undo-last-entry button. |
+| **Midnight rollover** | Today and Nutrition move to the new day if you were viewing "today" when the clock passes midnight or the app resumes. |
+| **CI** | Added domain and mobile `typecheck` steps (mobile typecheck has not been run against the real RN types; fix anything it reports). |
+
+## Known limitations / not done
+
+1. **No photo recognition** (by decision: fully offline). Meal Snap matches typed descriptions to the local database; photos are reference only.
+2. **Food data is a curated reference set, not a complete database.** Branded products must be added once via Custom (then they are reusable). Raw/cooked ambiguity: "chicken breast 200g" matches the *raw* entry when raw/cooked is not stated - the matched name is always shown so the user can change it.
+3. Protein targets use total body weight (high for very heavy users). Macro targets are estimates, not medical advice.
+4. Alcohol calories are not modelled in macros.
+5. The EMA trend uses alpha = 0.1 (~19-day span); the +/-0.4 kg band is decorative.
+6. Seed foods/exercises are upserted by id: do not reuse seed ids for your own data.
+7. Mobile has no automated tests (only the domain package does).
 
 ## Manual test checklist (device)
 
-- Onboarding with 120 kg / 140 cm / 76 y / Sedentary / Lose: no crash, targets shown.
-- Upgrade an existing install: Progress shows your profile weight, no demo weigh-ins; Today still loads.
-- Log weight twice on one day: one entry. Log 14+ days (or edit dates) and confirm adjustment offer, apply, undo, and that Today's target changes.
-- Meal Snap: "sandwich" -> "not found" alert; "200g chicken, rice" -> two items, rice needs confirmation.
-- Scan a UPC-A barcode on iOS and Android -> same food.
-- Workout: invalid set does not start a session; ghost set = previous session; background the app during rest and return.
-- Profile -> Delete everything -> onboarding is empty and no old data appears.
+- Fresh install -> onboarding with 120 kg / 140 cm / 76 y / Sedentary / Lose: no crash, targets shown.
+- Upgrade over the previous build: no demo weigh-ins; Today loads; old foods/exercises still present; `sync_queue` gone.
+- Nutrition: search "chicken cooked"; Custom food saved and found again; scan an unknown barcode -> "Add this product manually" -> scan again finds it; long-press a custom food deletes it.
+- Meal Snap: "2 eggs, 150g rice, pizza" -> eggs (count), rice, pizza (needs confirmation).
+- Workout: generate 2, 4 and 6 day plans; "Up next" shows day 1, finish a session -> day 2; tap an exercise -> weight/reps pre-filled; delete a set; background the app during rest.
+- Today: checklist items tick by themselves after logging weight/water/protein/a set; water Undo; leave the app past midnight and resume.
+- Profile -> Delete everything -> onboarding is empty and no old data returns.
 - Android 13+: reminders toggle shows the permission prompt.
