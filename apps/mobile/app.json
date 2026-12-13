@@ -42,7 +42,8 @@
           "cameraPermission": "Allow PulseLife to take meal photos."
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      "./modules/pulselife-interruption/plugin/withPulseLifeInterruption"
     ],
     "experiments": {
       "typedRoutes": true

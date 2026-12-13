@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 
 const REMINDERS_KEY = 'pulselife_daily_reminders_enabled';
 const DAILY_REMINDER_ID_KEY = 'pulselife_daily_reminder_id';
+const REMINDERS_SUPPRESSED_KEY = 'pulselife_reminders_suppressed_for_focus';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -106,5 +107,67 @@ export async function toggleDailyReminders(nextEnabled: boolean): Promise<boolea
     return false;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Schedules the end-of-session Focus/Study alert on a high-priority alarm-compatible channel
+ * so it still reaches the user when DND is active.
+ */
+export async function scheduleFocusEndNotification(seconds: number, title = 'Focus Session Complete'): Promise<string | null> {
+  try {
+    const ok = await ensureNotificationPermission();
+    if (!ok) return null;
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('focus-alarm', {
+        name: 'Focus Timer Alerts',
+        importance: Notifications.AndroidImportance.MAX,
+        bypassDnd: true,
+      });
+    }
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body: 'Your session has finished. Tap to review and log.',
+        sound: true,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: Math.max(1, Math.round(seconds)),
+        ...(Platform.OS === 'android' ? { channelId: 'focus-alarm' } : {}),
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Suppresses PulseLife's own daily reminders while a Focus/Study session is active,
+ * remembering whether they were enabled so they can be restored afterward.
+ */
+export async function suppressAppRemindersForFocus(): Promise<void> {
+  try {
+    const wasEnabled = await getDailyRemindersEnabled();
+    if (!wasEnabled) return;
+    await SecureStore.setItemAsync(REMINDERS_SUPPRESSED_KEY, '1');
+    const existingId = await SecureStore.getItemAsync(DAILY_REMINDER_ID_KEY);
+    if (existingId) {
+      await cancelScheduledNotification(existingId);
+      await SecureStore.deleteItemAsync(DAILY_REMINDER_ID_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function restoreAppRemindersAfterFocus(): Promise<void> {
+  try {
+    const wasSuppressed = await SecureStore.getItemAsync(REMINDERS_SUPPRESSED_KEY);
+    if (wasSuppressed !== '1') return;
+    await SecureStore.deleteItemAsync(REMINDERS_SUPPRESSED_KEY);
+    await toggleDailyReminders(true);
+  } catch {
+    // ignore
   }
 }

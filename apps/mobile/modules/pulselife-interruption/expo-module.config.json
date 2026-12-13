@@ -1,0 +1,9 @@
+{
+  "platforms": ["android", "ios"],
+  "android": {
+    "modules": ["ai.pulselife.interruption.PulseLifeInterruptionModule"]
+  },
+  "ios": {
+    "modules": ["PulseLifeInterruptionModule"]
+  }
+}

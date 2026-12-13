@@ -8,8 +8,10 @@ import {
   saveLocalProfile,
 } from './sqlite';
 import { clearFitnessDataLocal, getWeightTrendLocal, logWeightLocal } from './sqlite-fitness';
+import { clearFocusDataLocal } from './sqlite-focus';
 import { getTodayDateStr } from './date';
-import { toggleDailyReminders } from './notifications';
+import { restoreAppRemindersAfterFocus, toggleDailyReminders } from './notifications';
+import { disableFocusDnd } from '../modules/pulselife-interruption/src';
 
 interface ProfileContextValue {
   profile: LocalProfile | null;
@@ -48,7 +50,10 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     // Wipe everything so a new profile never inherits the previous person's meals, weights and workouts.
     clearUserDataLocal();
     clearFitnessDataLocal();
+    clearFocusDataLocal();
     clearLocalProfile();
+    disableFocusDnd().catch(() => {});
+    restoreAppRemindersAfterFocus().catch(() => {});
     toggleDailyReminders(false).catch(() => {});
     setProfile(null);
   };
