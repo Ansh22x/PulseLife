@@ -114,17 +114,46 @@ export async function toggleDailyReminders(nextEnabled: boolean): Promise<boolea
  * Schedules the end-of-session Focus/Study alert on a high-priority alarm-compatible channel
  * so it still reaches the user when DND is active.
  */
+async function ensureFocusAlarmChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync('focus-alarm', {
+    name: 'Focus Timer Alerts',
+    importance: Notifications.AndroidImportance.MAX,
+    bypassDnd: true,
+  });
+}
+
+/**
+ * "You left your session" nudge, scheduled when the user leaves the app and cancelled when they return.
+ * Uses the bypass-DND channel so PulseLife's own Do Not Disturb does not swallow it.
+ */
+export async function scheduleAwayNudgeNotification(seconds: number, label = 'Focus'): Promise<string | null> {
+  try {
+    const ok = await ensureNotificationPermission();
+    if (!ok) return null;
+    await ensureFocusAlarmChannel();
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Back to your session?',
+        body: `Your ${label} session is still running. Tap to return.`,
+        sound: true,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: Math.max(1, Math.round(seconds)),
+        ...(Platform.OS === 'android' ? { channelId: 'focus-alarm' } : {}),
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function scheduleFocusEndNotification(seconds: number, title = 'Focus Session Complete'): Promise<string | null> {
   try {
     const ok = await ensureNotificationPermission();
     if (!ok) return null;
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('focus-alarm', {
-        name: 'Focus Timer Alerts',
-        importance: Notifications.AndroidImportance.MAX,
-        bypassDnd: true,
-      });
-    }
+    await ensureFocusAlarmChannel();
     return await Notifications.scheduleNotificationAsync({
       content: {
         title,

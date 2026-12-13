@@ -1,8 +1,12 @@
 import type {
+  AwayMode,
+  AwaySummary,
   FocusKind,
   FocusSessionRecord,
   FocusStatsSummary,
   FocusStatus,
+  InterruptionCause,
+  InterruptionRecord,
   StudySubjectRecord,
 } from '@pulselife/domain';
 
@@ -43,6 +47,16 @@ export interface FocusSettingsRecord {
   allowStarredCalls: boolean;
   allowRepeatCallers: boolean;
   iosScreenTimeFlag: boolean;
+  /** Away detection: what to do when the user leaves the app during a session. */
+  awayMode: AwayMode;
+  /** Absences shorter than this many seconds are ignored. */
+  awayGraceS: number;
+  /** Send a nudge notification after this many seconds away. */
+  awayNudgeS: number;
+  /** Strict mode: abandon the session when one absence reaches this many minutes (0 = never). */
+  awayAbandonMin: number;
+  /** Count a locked/off screen as a distraction. */
+  awayCountScreenOff: boolean;
 }
 
 let dbOverride: SqliteDbLike | null = null;
@@ -108,12 +122,34 @@ export function ensureFocusSchema() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_focus_sessions_started ON focus_sessions(started_at);
+
+    CREATE TABLE IF NOT EXISTS focus_interruptions (
+      id TEXT PRIMARY KEY NOT NULL,
+      session_id TEXT NOT NULL,
+      left_at TEXT NOT NULL,
+      returned_at TEXT,
+      cause TEXT NOT NULL,
+      excused INTEGER NOT NULL DEFAULT 0,
+      auto_paused INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_focus_interruptions_session ON focus_interruptions(session_id);
   `);
 
   const cols = db.getAllSync<{ name: string }>(`PRAGMA table_info(focus_sessions)`);
   if (!cols.some((c) => c.name === 'paused_at')) {
     db.execSync(`ALTER TABLE focus_sessions ADD COLUMN paused_at TEXT`);
   }
+
+  // Away-detection settings (added after the first release of focus_settings): idempotent column migrations.
+  const settingCols = db.getAllSync<{ name: string }>(`PRAGMA table_info(focus_settings)`);
+  const addSettingCol = (name: string, ddl: string) => {
+    if (!settingCols.some((c) => c.name === name)) db.execSync(`ALTER TABLE focus_settings ADD COLUMN ${name} ${ddl}`);
+  };
+  addSettingCol('away_mode', `TEXT NOT NULL DEFAULT 'gentle'`);
+  addSettingCol('away_grace_s', 'INTEGER NOT NULL DEFAULT 5');
+  addSettingCol('away_nudge_s', 'INTEGER NOT NULL DEFAULT 20');
+  addSettingCol('away_abandon_min', 'INTEGER NOT NULL DEFAULT 10');
+  addSettingCol('away_count_screen_off', 'INTEGER NOT NULL DEFAULT 0');
 
   const { DEFAULT_POMODORO_CONFIG } = getDomain();
   db.runSync(
@@ -357,6 +393,8 @@ export function finishFocusSessionLocal(
     `UPDATE focus_sessions SET status = ?, ended_at = ?, paused_total_s = ?, paused_at = NULL WHERE id = ?`,
     [outcome, endedAt, nextPausedTotal, id]
   );
+  // An absence that is still open when the session ends stops counting at the end time.
+  db.runSync(`UPDATE focus_interruptions SET returned_at = ? WHERE session_id = ? AND returned_at IS NULL`, [endedAt, id]);
 
   return mapSession({
     ...row,
@@ -447,6 +485,7 @@ export function updateFocusSessionLocal(
 export function deleteFocusSessionLocal(id: string): void {
   ensureFocusSchema();
   const db = getDb();
+  db.runSync(`DELETE FROM focus_interruptions WHERE session_id = ?`, [id]);
   db.runSync(`DELETE FROM focus_sessions WHERE id = ?`, [id]);
 }
 
@@ -472,7 +511,15 @@ interface SettingsRow {
   allow_starred_calls: number;
   allow_repeat_callers: number;
   ios_screen_time_flag: number;
+  away_mode: string | null;
+  away_grace_s: number | null;
+  away_nudge_s: number | null;
+  away_abandon_min: number | null;
+  away_count_screen_off: number | null;
 }
+
+const AWAY_MODES: AwayMode[] = ['off', 'gentle', 'strict'];
+const asAwayMode = (v: unknown): AwayMode => (AWAY_MODES.includes(v as AwayMode) ? (v as AwayMode) : 'gentle');
 
 export function getFocusSettingsLocal(): FocusSettingsRecord {
   ensureFocusSchema();
@@ -487,6 +534,11 @@ export function getFocusSettingsLocal(): FocusSettingsRecord {
       allowStarredCalls: true,
       allowRepeatCallers: true,
       iosScreenTimeFlag: false,
+      awayMode: 'gentle',
+      awayGraceS: 5,
+      awayNudgeS: 20,
+      awayAbandonMin: 10,
+      awayCountScreenOff: false,
     };
   }
   return {
@@ -499,6 +551,11 @@ export function getFocusSettingsLocal(): FocusSettingsRecord {
     allowStarredCalls: row.allow_starred_calls === 1,
     allowRepeatCallers: row.allow_repeat_callers === 1,
     iosScreenTimeFlag: row.ios_screen_time_flag === 1,
+    awayMode: asAwayMode(row.away_mode),
+    awayGraceS: row.away_grace_s ?? 5,
+    awayNudgeS: row.away_nudge_s ?? 20,
+    awayAbandonMin: row.away_abandon_min ?? 10,
+    awayCountScreenOff: row.away_count_screen_off === 1,
   };
 }
 
@@ -506,6 +563,7 @@ export function clearFocusDataLocal(): void {
   ensureFocusSchema();
   const db = getDb();
   db.execSync(`
+    DELETE FROM focus_interruptions;
     DELETE FROM focus_sessions;
     DELETE FROM study_subjects;
   `);
@@ -524,13 +582,19 @@ export function saveFocusSettingsLocal(patch: Partial<FocusSettingsRecord>): Foc
     allowStarredCalls: patch.allowStarredCalls ?? current.allowStarredCalls,
     allowRepeatCallers: patch.allowRepeatCallers ?? current.allowRepeatCallers,
     iosScreenTimeFlag: patch.iosScreenTimeFlag ?? current.iosScreenTimeFlag,
+    awayMode: asAwayMode(patch.awayMode ?? current.awayMode),
+    awayGraceS: Math.max(0, Math.min(120, Math.round(patch.awayGraceS ?? current.awayGraceS))),
+    awayNudgeS: Math.max(5, Math.min(600, Math.round(patch.awayNudgeS ?? current.awayNudgeS))),
+    awayAbandonMin: Math.max(0, Math.min(180, Math.round(patch.awayAbandonMin ?? current.awayAbandonMin))),
+    awayCountScreenOff: patch.awayCountScreenOff ?? current.awayCountScreenOff,
   };
 
   const db = getDb();
   db.runSync(
     `UPDATE focus_settings
      SET work_min = ?, short_break_min = ?, long_break_min = ?, cycles_before_long_break = ?,
-         keep_awake = ?, end_sound = ?, allow_starred_calls = ?, allow_repeat_callers = ?, ios_screen_time_flag = ?
+         keep_awake = ?, end_sound = ?, allow_starred_calls = ?, allow_repeat_callers = ?, ios_screen_time_flag = ?,
+         away_mode = ?, away_grace_s = ?, away_nudge_s = ?, away_abandon_min = ?, away_count_screen_off = ?
      WHERE id = 'default'`,
     [
       next.workMin,
@@ -542,8 +606,168 @@ export function saveFocusSettingsLocal(patch: Partial<FocusSettingsRecord>): Foc
       next.allowStarredCalls ? 1 : 0,
       next.allowRepeatCallers ? 1 : 0,
       next.iosScreenTimeFlag ? 1 : 0,
+      next.awayMode,
+      next.awayGraceS,
+      next.awayNudgeS,
+      next.awayAbandonMin,
+      next.awayCountScreenOff ? 1 : 0,
     ]
   );
 
   return next;
+}
+
+// ── Away detection: interruptions (the user left the app during a session) ──
+
+interface InterruptionRow {
+  id: string;
+  session_id: string;
+  left_at: string;
+  returned_at: string | null;
+  cause: string;
+  excused: number;
+  auto_paused: number;
+}
+
+function mapInterruption(r: InterruptionRow): InterruptionRecord {
+  const cause: InterruptionCause = r.cause === 'screen_off' || r.cause === 'unknown' ? r.cause : 'left_app';
+  return {
+    id: r.id,
+    session_id: r.session_id,
+    left_at: r.left_at,
+    returned_at: r.returned_at,
+    cause,
+    excused: r.excused === 1,
+    auto_paused: r.auto_paused === 1,
+  };
+}
+
+/** The absence that has not ended yet for this session, if any. */
+export function getOpenInterruptionLocal(sessionId: string): InterruptionRecord | null {
+  ensureFocusSchema();
+  const row = getDb().getFirstSync<InterruptionRow>(
+    `SELECT * FROM focus_interruptions WHERE session_id = ? AND returned_at IS NULL ORDER BY left_at DESC LIMIT 1`,
+    [sessionId]
+  );
+  return row ? mapInterruption(row) : null;
+}
+
+/**
+ * Record that the user left the app. Persisted immediately because the OS may kill the process while the
+ * user is away. Any older still-open absence for the session is closed first (never two open at once).
+ */
+export function beginInterruptionLocal(input: {
+  sessionId: string;
+  cause: InterruptionCause;
+  autoPaused?: boolean;
+  nowMs?: number;
+}): InterruptionRecord {
+  ensureFocusSchema();
+  const db = getDb();
+  const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
+  db.runSync(`UPDATE focus_interruptions SET returned_at = ? WHERE session_id = ? AND returned_at IS NULL`, [
+    nowIso,
+    input.sessionId,
+  ]);
+  const rec: InterruptionRecord = {
+    id: makeId('away'),
+    session_id: input.sessionId,
+    left_at: nowIso,
+    returned_at: null,
+    cause: input.cause,
+    excused: false,
+    auto_paused: Boolean(input.autoPaused),
+  };
+  db.runSync(
+    `INSERT INTO focus_interruptions (id, session_id, left_at, returned_at, cause, excused, auto_paused) VALUES (?, ?, ?, NULL, ?, 0, ?)`,
+    [rec.id, rec.session_id, rec.left_at, rec.cause, rec.auto_paused ? 1 : 0]
+  );
+  return rec;
+}
+
+/** The user came back: close the open absence and return it (null if there was none). */
+export function endOpenInterruptionLocal(sessionId: string, nowMs: number = Date.now()): InterruptionRecord | null {
+  ensureFocusSchema();
+  const open = getOpenInterruptionLocal(sessionId);
+  if (!open) return null;
+  const returnedAt = new Date(nowMs).toISOString();
+  getDb().runSync(`UPDATE focus_interruptions SET returned_at = ? WHERE id = ?`, [returnedAt, open.id]);
+  return { ...open, returned_at: returnedAt };
+}
+
+export function deleteInterruptionLocal(id: string): void {
+  ensureFocusSchema();
+  getDb().runSync(`DELETE FROM focus_interruptions WHERE id = ?`, [id]);
+}
+
+export function setInterruptionExcusedLocal(id: string, excused: boolean): void {
+  ensureFocusSchema();
+  getDb().runSync(`UPDATE focus_interruptions SET excused = ? WHERE id = ?`, [excused ? 1 : 0, id]);
+}
+
+export function listInterruptionsLocal(sessionId: string): InterruptionRecord[] {
+  ensureFocusSchema();
+  return getDb()
+    .getAllSync<InterruptionRow>(`SELECT * FROM focus_interruptions WHERE session_id = ? ORDER BY left_at ASC`, [sessionId])
+    .map(mapInterruption);
+}
+
+/**
+ * After the app was killed while the user was away: close the open absence at relaunch time and mark its
+ * cause 'unknown' (we cannot know when they really came back). Returns how many rows were closed.
+ */
+export function closeStaleInterruptionsLocal(sessionId: string, nowMs: number = Date.now()): number {
+  ensureFocusSchema();
+  const db = getDb();
+  const open = db.getAllSync<{ id: string }>(
+    `SELECT id FROM focus_interruptions WHERE session_id = ? AND returned_at IS NULL`,
+    [sessionId]
+  );
+  if (open.length === 0) return 0;
+  db.runSync(
+    `UPDATE focus_interruptions SET returned_at = ?, cause = 'unknown' WHERE session_id = ? AND returned_at IS NULL`,
+    [new Date(nowMs).toISOString(), sessionId]
+  );
+  return open.length;
+}
+
+export function awayOptionsFromSettings(settings: Pick<FocusSettingsRecord, 'awayGraceS' | 'awayCountScreenOff'>) {
+  return { graceS: settings.awayGraceS, countScreenOff: settings.awayCountScreenOff };
+}
+
+export function getInterruptionSummaryLocal(
+  sessionId: string,
+  settings: Pick<FocusSettingsRecord, 'awayGraceS' | 'awayCountScreenOff'> = getFocusSettingsLocal(),
+  nowMs: number = Date.now()
+): AwaySummary {
+  const { summarizeInterruptions } = getDomain();
+  return summarizeInterruptions(listInterruptionsLocal(sessionId), awayOptionsFromSettings(settings), nowMs);
+}
+
+/** Counted distractions per session id (for the history list). */
+export function getInterruptionCountsLocal(
+  sessionIds: string[],
+  settings: Pick<FocusSettingsRecord, 'awayGraceS' | 'awayCountScreenOff'> = getFocusSettingsLocal(),
+  nowMs: number = Date.now()
+): Record<string, number> {
+  ensureFocusSchema();
+  const out: Record<string, number> = {};
+  if (sessionIds.length === 0) return out;
+  const { summarizeInterruptions } = getDomain();
+  const placeholders = sessionIds.map(() => '?').join(',');
+  const rows = getDb().getAllSync<InterruptionRow>(
+    `SELECT * FROM focus_interruptions WHERE session_id IN (${placeholders})`,
+    sessionIds
+  );
+  const bySession = new Map<string, InterruptionRecord[]>();
+  for (const r of rows) {
+    const list = bySession.get(r.session_id) ?? [];
+    list.push(mapInterruption(r));
+    bySession.set(r.session_id, list);
+  }
+  for (const [sid, list] of bySession) {
+    const c = summarizeInterruptions(list, awayOptionsFromSettings(settings), nowMs).count;
+    if (c > 0) out[sid] = c;
+  }
+  return out;
 }

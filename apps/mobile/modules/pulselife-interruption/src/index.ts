@@ -17,10 +17,53 @@ export interface EnableFocusDndOptions {
   allowRepeatCallers: boolean;
 }
 
+export type DndFailureCode =
+  | 'ok'
+  | 'no_permission'
+  | 'not_applied'
+  | 'security_exception'
+  | 'exception'
+  | 'unsupported'
+  | 'bridge_error';
+
 export interface DndResult {
   activated: boolean;
   mode: 'zen_rule' | 'interruption_filter' | 'unsupported';
+  /** Human-readable explanation when activated is false (includes the real native error text). */
   reason?: string;
+  /** Machine-readable outcome so the UI can offer the right fix. */
+  code?: DndFailureCode;
+  /** NotificationManager interruption filter read back after enabling (1 all, 2 priority, 3 none, 4 alarms). */
+  appliedFilter?: number | null;
+}
+
+export interface InterruptionDiagnostics {
+  apiLevel: number;
+  targetSdk: number;
+  manufacturer: string;
+  model: string;
+  policyAccessGranted: boolean;
+  currentFilter: number;
+  pulseLifeDndActive: boolean;
+  usesImplicitRule: boolean;
+  legacyRulePresent: boolean;
+}
+
+export function interruptionFilterLabel(filter: number | null | undefined): string {
+  switch (filter) {
+    case 1:
+      return 'All (Do Not Disturb off)';
+    case 2:
+      return 'Priority only';
+    case 3:
+      return 'Total silence';
+    case 4:
+      return 'Alarms only';
+    case 0:
+      return 'Unknown';
+    default:
+      return 'n/a';
+  }
 }
 
 export interface IosFocusFilterState {
@@ -35,6 +78,8 @@ interface NativeInterruptionModule {
   enableFocusDnd(allowStarredCalls: boolean, allowRepeatCallers: boolean): Promise<DndResult>;
   disableFocusDnd(): Promise<boolean>;
   getIosFocusFilterActive(): Promise<IosFocusFilterState>;
+  getDiagnostics(): Promise<InterruptionDiagnostics>;
+  isScreenInteractive(): boolean | null;
 }
 
 const NativeModule = requireOptionalNativeModule<NativeInterruptionModule>('PulseLifeInterruption');
@@ -86,13 +131,21 @@ export async function enableFocusDnd(options: EnableFocusDndOptions): Promise<Dn
     return {
       activated: false,
       mode: 'unsupported',
+      code: 'unsupported',
       reason: 'Requires a native development build (not available in Expo Go).',
     };
   }
   try {
     return await NativeModule.enableFocusDnd(options.allowStarredCalls, options.allowRepeatCallers);
-  } catch {
-    return { activated: false, mode: 'unsupported', reason: 'Failed to enable system DND.' };
+  } catch (e) {
+    // Never hide the real cause: this used to return a generic "Failed to enable system DND".
+    const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    return {
+      activated: false,
+      mode: 'unsupported',
+      code: 'bridge_error',
+      reason: `Native call failed: ${detail}. If you just added or changed the native module, rebuild the app (npx expo prebuild --clean && npx expo run:android).`,
+    };
   }
 }
 
@@ -102,6 +155,26 @@ export async function disableFocusDnd(): Promise<boolean> {
     return await NativeModule.disableFocusDnd();
   } catch {
     return false;
+  }
+}
+
+/** Android: is the screen on? null when unknown (iOS, web, or no native module). Synchronous on purpose. */
+export function isScreenInteractive(): boolean | null {
+  if (!NativeModule || typeof NativeModule.isScreenInteractive !== 'function') return null;
+  try {
+    const v = NativeModule.isScreenInteractive();
+    return typeof v === 'boolean' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getInterruptionDiagnostics(): Promise<InterruptionDiagnostics | null> {
+  if (!NativeModule || typeof NativeModule.getDiagnostics !== 'function') return null;
+  try {
+    return await NativeModule.getDiagnostics();
+  } catch {
+    return null;
   }
 }
 

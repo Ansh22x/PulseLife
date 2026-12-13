@@ -21,9 +21,13 @@ import SegmentedControl from '@react-native-segmented-control/segmented-control'
 import { colors, radii } from '@pulselife/ui-tokens';
 import {
   buildPomodoroCycle,
+  computeFocusScore,
   computeSessionElapsedSeconds,
   computeSessionRemainingSeconds,
+  formatAwayDuration,
   FocusSessionRecord,
+  InterruptionRecord,
+  summarizeInterruptions,
   FocusStatsSummary,
   PomodoroPlanStep,
   StudySubjectRecord,
@@ -37,6 +41,8 @@ import {
 } from '../../lib/notifications';
 import {
   addManualFocusSessionLocal,
+  awayOptionsFromSettings,
+  closeStaleInterruptionsLocal,
   createStudySubjectLocal,
   deleteFocusSessionLocal,
   finishFocusSessionLocal,
@@ -44,24 +50,32 @@ import {
   getActiveOrPausedFocusSessionLocal,
   getFocusSettingsLocal,
   getFocusStatsLocal,
+  getInterruptionCountsLocal,
+  getInterruptionSummaryLocal,
   listFocusSessionsLocal,
+  listInterruptionsLocal,
   listStudySubjectsLocal,
   pauseFocusSessionLocal,
   resumeFocusSessionLocal,
   saveFocusSettingsLocal,
+  setInterruptionExcusedLocal,
   startFocusSessionLocal,
   updateFocusSessionLocal,
   updateStudySubjectLocal,
 } from '../../lib/sqlite-focus';
 import {
+  DndResult,
   disableFocusDnd,
   enableFocusDnd,
   getInterruptionCapabilities,
+  getInterruptionDiagnostics,
   getIosFocusFilterActive,
   InterruptionCapabilities,
+  interruptionFilterLabel,
   openPolicyAccessSettings,
   openSystemModeSettings,
 } from '../../modules/pulselife-interruption/src';
+import { AwayReturnInfo, suppressAwayDetectionFor, useAwayDetection } from '../../lib/useAwayDetection';
 
 const NativeSegmentedControl = SegmentedControl as unknown as React.ComponentType<{
   values: string[];
@@ -102,6 +116,12 @@ export default function FocusScreen() {
   const [caps, setCaps] = useState<InterruptionCapabilities | null>(null);
   const [dndActive, setDndActive] = useState(false);
   const [dndBannerMsg, setDndBannerMsg] = useState<string | null>(null);
+  const [diagText, setDiagText] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+
+  // Away detection (the user left the app during a session)
+  const [interruptions, setInterruptions] = useState<InterruptionRecord[]>([]);
+  const [awayBanner, setAwayBanner] = useState<AwayReturnInfo | null>(null);
   const [iosFilter, setIosFilter] = useState<{ active: boolean; title: string | null }>({
     active: false,
     title: null,
@@ -115,6 +135,11 @@ export default function FocusScreen() {
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const endNotifIdRef = useRef<string | null>(null);
+  // Latest values for async callbacks / AppState handlers (they must not see stale closures).
+  const activeSessionRef = useRef<FocusSessionRecord | null>(null);
+  const settingsRef = useRef<FocusSettingsRecord | null>(null);
+  const dndActiveRef = useRef(false);
+  const dndPromptedRef = useRef(false);
   const completedAlertedIdRef = useRef<string | null>(null);
 
   // Kill & Reconcile modal
@@ -144,6 +169,9 @@ export default function FocusScreen() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
 
+  activeSessionRef.current = activeSession;
+  settingsRef.current = settings;
+
   const pomodoroPlan: PomodoroPlanStep[] = useMemo(
     () => buildPomodoroCycle(settings),
     [settings]
@@ -161,13 +189,14 @@ export default function FocusScreen() {
     }
   }, [selectedSubjectId]);
 
-  const refreshCapabilities = useCallback(async () => {
+  const refreshCapabilities = useCallback(async (): Promise<InterruptionCapabilities> => {
     const c = await getInterruptionCapabilities();
     setCaps(c);
     if (Platform.OS === 'ios') {
       const f = await getIosFocusFilterActive();
       setIosFilter(f);
     }
+    return c;
   }, []);
 
   useFocusEffect(
@@ -177,16 +206,70 @@ export default function FocusScreen() {
     }, [refreshAll, refreshCapabilities])
   );
 
-  // Re-check capabilities when returning from Android Settings
+  const applyDndResult = (res: DndResult) => {
+    dndActiveRef.current = res.activated;
+    setDndActive(res.activated);
+    setDndBannerMsg(
+      res.activated
+        ? null
+        : res.reason ?? 'System interruptions are not being silenced. PulseLife reminders are paused.'
+    );
+  };
+
+  const tryEnableDnd = async (): Promise<DndResult> => {
+    const st = settingsRef.current ?? settings;
+    const res = await enableFocusDnd({
+      allowStarredCalls: st.allowStarredCalls,
+      allowRepeatCallers: st.allowRepeatCallers,
+    });
+    applyDndResult(res);
+    return res;
+  };
+
+  const openDndAccessSettings = () => {
+    // Going to Android settings on purpose must not be counted as leaving the session.
+    suppressAwayDetectionFor(120_000);
+    openPolicyAccessSettings();
+  };
+
+  const promptForDndAccess = () => {
+    Alert.alert(
+      'Silence notifications during sessions?',
+      'Android needs a one-time "Do Not Disturb access" permission for PulseLife. Calls from starred contacts and alarms still come through. Your session keeps running either way.',
+      [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Open settings', onPress: openDndAccessSettings },
+      ]
+    );
+  };
+
+  // Returning from Android Settings: refresh capabilities and, if access was just granted while a session is
+  // running, turn Do Not Disturb on right away (it used to stay off until the next session).
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        setNowMs(Date.now());
-        refreshCapabilities();
+    const sub = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active') return;
+      setNowMs(Date.now());
+      const c = await refreshCapabilities();
+      const running = activeSessionRef.current;
+      if (running && running.status !== 'abandoned' && !dndActiveRef.current && c.hasPolicyAccess && c.nativeAvailable) {
+        await tryEnableDnd();
       }
     });
     return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshCapabilities]);
+
+  // Startup reconcile: with no session in progress, never leave Do Not Disturb on from a previous run.
+  useEffect(() => {
+    const running = getActiveOrPausedFocusSessionLocal();
+    if (!running) {
+      disableFocusDnd();
+    } else {
+      // The app was killed while a session ran: any absence that was still open is closed now.
+      closeStaleInterruptionsLocal(running.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Keep awake while an active session runs
   useEffect(() => {
@@ -250,27 +333,42 @@ export default function FocusScreen() {
     if (notifId) await cancelScheduledNotification(notifId);
     await disableFocusDnd();
     await restoreAppRemindersAfterFocus();
+    dndActiveRef.current = false;
     setDndActive(false);
     setDndBannerMsg(null);
   };
 
   const activateInterruptions = async (durationMin: number, label: string) => {
     await suppressAppRemindersForFocus();
-    const res = await enableFocusDnd({
-      allowStarredCalls: settings.allowStarredCalls,
-      allowRepeatCallers: settings.allowRepeatCallers,
-    });
-    setDndActive(res.activated);
-    if (!res.activated) {
-      setDndBannerMsg(
-        res.reason ?? 'System interruptions are not being silenced. PulseLife reminders are paused.'
-      );
-    } else {
-      setDndBannerMsg(null);
+    const res = await tryEnableDnd();
+    if (!res.activated && res.code === 'no_permission' && !dndPromptedRef.current) {
+      dndPromptedRef.current = true; // ask once per session, never nag
+      promptForDndAccess();
     }
     if (durationMin > 0) {
       const id = await scheduleFocusEndNotification(durationMin * 60, `${label} Complete`);
       endNotifIdRef.current = id;
+    }
+  };
+
+  /** "Fix it" button in the full-screen timer: grant access if missing, otherwise retry and show the real error. */
+  const handleFixDnd = async () => {
+    Haptics.selectionAsync().catch(() => {});
+    const c = await refreshCapabilities();
+    if (!c.nativeAvailable) {
+      Alert.alert(
+        'Development build required',
+        'Do Not Disturb control is a native feature. It does not run in Expo Go. Rebuild the app with: npx expo prebuild --clean && npx expo run:android'
+      );
+      return;
+    }
+    if (!c.hasPolicyAccess) {
+      openDndAccessSettings();
+      return;
+    }
+    const res = await tryEnableDnd();
+    if (!res.activated) {
+      Alert.alert('Do Not Disturb could not be turned on', res.reason ?? 'Unknown error');
     }
   };
 
@@ -286,6 +384,9 @@ export default function FocusScreen() {
       plannedMin: minutes,
     });
     completedAlertedIdRef.current = null;
+    dndPromptedRef.current = false;
+    setInterruptions([]);
+    setAwayBanner(null);
     setReconcileSession(null);
     setActiveSession(created);
     setNowMs(Date.now());
@@ -331,14 +432,157 @@ export default function FocusScreen() {
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Warning
     ).catch(() => {});
-    finishFocusSessionLocal(activeSession.id, outcome);
+    const finishingId = activeSession.id;
+    const elapsedAtFinish = computeSessionElapsedSeconds(activeSession, Date.now());
+    finishFocusSessionLocal(finishingId, outcome);
+    // Summarise AFTER finishing: finishing closes an absence that was still open.
+    const awaySum = getInterruptionSummaryLocal(finishingId, settings);
     setActiveSession(null);
     setFullScreenOpen(false);
+    setAwayBanner(null);
+    setInterruptions([]);
     await cleanupInterruptions();
+    if (outcome === 'completed' && settings.awayMode !== 'off' && awaySum.count > 0) {
+      Alert.alert(
+        'Session saved',
+        `${awaySum.count} distraction${awaySum.count === 1 ? '' : 's'} · ${formatAwayDuration(awaySum.totalAwayS)} away\nFocus score: ${computeFocusScore(elapsedAtFinish, awaySum)}%`
+      );
+    }
     if (outcome === 'completed' && pomodoroEnabled) {
       setPomodoroStepIdx((idx) => (idx + 1) % pomodoroPlan.length);
     }
     refreshAll();
+  };
+
+  // ── Away detection (left the app during a session) ──
+  const refreshInterruptions = useCallback(() => {
+    const running = activeSessionRef.current;
+    setInterruptions(running ? listInterruptionsLocal(running.id) : []);
+  }, []);
+
+  // Load the counters when a session appears (including one recovered after the app was killed).
+  useEffect(() => {
+    refreshInterruptions();
+  }, [activeSession?.id, refreshInterruptions]);
+
+  useAwayDetection({
+    session: activeSession,
+    settings,
+    onChanged: refreshInterruptions,
+    // Strict mode paused or resumed the timer: keep the UI and the end-of-session alert in sync with it.
+    onSessionChanged: async (updated) => {
+      setActiveSession(updated);
+      setNowMs(Date.now());
+      const pendingId = endNotifIdRef.current;
+      if (updated?.status === 'paused') {
+        endNotifIdRef.current = null;
+        if (pendingId) await cancelScheduledNotification(pendingId);
+      } else if (updated?.status === 'active') {
+        const rem = computeSessionRemainingSeconds(updated, Date.now());
+        if (rem && rem > 0) {
+          endNotifIdRef.current = await scheduleFocusEndNotification(rem, 'Focus Session Complete');
+        }
+      }
+    },
+    onReturn: (info) => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      setAwayBanner(info);
+    },
+    onAutoAbandon: (info) => {
+      Alert.alert(
+        'Session ended',
+        `You were away for ${formatAwayDuration(info.awayS)}, longer than your ${settings.awayAbandonMin}-minute limit, so Strict mode ended this session.`
+      );
+      handleFinishSession('abandoned');
+    },
+  });
+
+  const handleExcuseAway = () => {
+    if (!awayBanner) return;
+    Haptics.selectionAsync().catch(() => {});
+    setInterruptionExcusedLocal(awayBanner.interruption.id, true);
+    setAwayBanner(null);
+    refreshInterruptions();
+  };
+
+  const awayOpts = useMemo(
+    () => awayOptionsFromSettings(settings),
+    [settings.awayGraceS, settings.awayCountScreenOff] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const awaySummary = useMemo(
+    () => summarizeInterruptions(interruptions, awayOpts, nowMs),
+    [interruptions, awayOpts, nowMs]
+  );
+  const awayBannerView = awayBanner ? (
+    <View style={styles.awayBannerBox}>
+      <Text style={styles.awayBannerText}>
+        You left the app for {formatAwayDuration(awayBanner.awayS)}.
+      </Text>
+      <View style={styles.rowGap}>
+        <Pressable onPress={handleExcuseAway} style={styles.awayBtn}>
+          <Text style={styles.awayBtnText}>It was a call, excuse it</Text>
+        </Pressable>
+        <Pressable onPress={() => setAwayBanner(null)} style={styles.awayBtn}>
+          <Text style={styles.awayBtnText}>Dismiss</Text>
+        </Pressable>
+      </View>
+    </View>
+  ) : null;
+
+  // ── Do Not Disturb diagnostics (Settings) ──
+  const runDndDiagnostics = async () => {
+    setDiagBusy(true);
+    try {
+      const d = await getInterruptionDiagnostics();
+      if (!d) {
+        setDiagText(
+          'Native module not available. Expo Go cannot run it: build a development build (npx expo prebuild --clean && npx expo run:android).'
+        );
+        return;
+      }
+      setDiagText(
+        [
+          `Android API ${d.apiLevel} (app targets ${d.targetSdk}) · ${d.manufacturer} ${d.model}`,
+          `Do Not Disturb access: ${d.policyAccessGranted ? 'GRANTED' : 'NOT granted'}`,
+          `Current system filter: ${interruptionFilterLabel(d.currentFilter)}`,
+          `PulseLife has DND on: ${d.pulseLifeDndActive ? 'yes' : 'no'}`,
+          `Method: ${d.usesImplicitRule ? "app's own Focus rule (Android 15+)" : 'system priority mode'}`,
+          d.legacyRulePresent ? 'Old manual rule found; it will be removed on the next enable/disable.' : '',
+          !d.policyAccessGranted ? '→ Tap "Grant DND Access" on the Focus tab and enable PulseLife.' : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      );
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
+  const runDndTest = async () => {
+    if (activeSession) {
+      Alert.alert('Session running', 'Finish your session first. The test would interfere with it.');
+      return;
+    }
+    setDiagBusy(true);
+    try {
+      const st = settingsRef.current ?? settings;
+      const res = await enableFocusDnd({
+        allowStarredCalls: st.allowStarredCalls,
+        allowRepeatCallers: st.allowRepeatCallers,
+      });
+      setDiagText(
+        res.activated
+          ? `ON for 5 seconds (system filter: ${interruptionFilterLabel(res.appliedFilter)}). Check your status bar now.`
+          : `FAILED (${res.code ?? 'unknown'}): ${res.reason ?? 'no details'}`
+      );
+      if (res.activated) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+      await disableFocusDnd();
+      if (res.activated) setDiagText((t) => `${t ?? ''}\nTest finished: Do Not Disturb turned off again.`);
+    } finally {
+      setDiagBusy(false);
+    }
   };
 
   // ── Subject CRUD ──
@@ -428,6 +672,10 @@ export default function FocusScreen() {
     refreshAll();
   };
 
+  const distractionCounts = useMemo(
+    () => getInterruptionCountsLocal(sessions.slice(0, 15).map((x) => x.id), settings),
+    [sessions, settings.awayGraceS, settings.awayCountScreenOff] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const activeSubject = subjects.find((s) => s.id === activeSession?.subject_id) ?? null;
   const activeStep = pomodoroPlan[pomodoroStepIdx];
 
@@ -464,9 +712,16 @@ export default function FocusScreen() {
           <View style={styles.rowGap}>
             <Pressable
               onPress={() => {
-                setActiveSession(reconcileSession);
+                const recovered = reconcileSession;
+                setActiveSession(recovered);
                 setReconcileSession(null);
                 setFullScreenOpen(true);
+                // Do Not Disturb and the end-of-session alert did not survive the app being killed: restore them.
+                const rem = computeSessionRemainingSeconds(recovered, Date.now());
+                const label = recovered.kind === 'study' ? 'Study' : 'Focus Session';
+                if (recovered.status === 'active') {
+                  activateInterruptions(rem && rem > 0 ? Math.ceil(rem / 60) : 0, label);
+                }
               }}
               style={[styles.smallBtn, { backgroundColor: colors.brand.indigo }]}
             >
@@ -500,6 +755,8 @@ export default function FocusScreen() {
         </View>
       )}
 
+      {awayBannerView}
+
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* ── SUB-TAB 0: FOCUS MODE ── */}
         {subTabIndex === 0 && (
@@ -520,12 +777,18 @@ export default function FocusScreen() {
                   </Text>
                   <View style={styles.rowGap}>
                     {caps?.nativeAvailable && !caps.hasPolicyAccess && (
-                      <Pressable onPress={() => openPolicyAccessSettings()} style={styles.secondaryPill}>
+                      <Pressable onPress={() => openDndAccessSettings()} style={styles.secondaryPill}>
                         <Text style={styles.secondaryPillText}>Grant DND Access</Text>
                       </Pressable>
                     )}
                     {caps?.nativeAvailable && (
-                      <Pressable onPress={() => openSystemModeSettings()} style={styles.secondaryPill}>
+                      <Pressable
+                        onPress={() => {
+                          suppressAwayDetectionFor(120_000);
+                          openSystemModeSettings();
+                        }}
+                        style={styles.secondaryPill}
+                      >
                         <Text style={styles.secondaryPillText}>App Allow-List (System)</Text>
                       </Pressable>
                     )}
@@ -745,6 +1008,9 @@ export default function FocusScreen() {
                         </Text>
                         <Text style={styles.subHint}>
                           {new Date(sess.started_at).toLocaleString()}
+                          {distractionCounts[sess.id]
+                            ? ` · ${distractionCounts[sess.id]} distraction${distractionCounts[sess.id] === 1 ? '' : 's'}`
+                            : ''}
                           {sess.note ? ` · ${sess.note}` : ''}
                         </Text>
                       </View>
@@ -878,12 +1144,28 @@ export default function FocusScreen() {
             <Text style={styles.fsSub}>
               {activeSession?.status === 'paused' ? 'PAUSED' : 'ACTIVE'} · Elapsed {formatClock(elapsedS)}
             </Text>
+            {settings.awayMode !== 'off' && (
+              <Text style={styles.fsAwayLine}>
+                {awaySummary.count === 0
+                  ? 'No distractions so far'
+                  : `Left the app ${awaySummary.count}× · ${formatAwayDuration(awaySummary.totalAwayS)} away`}
+                {settings.awayMode === 'strict' ? ' · Strict' : ''}
+              </Text>
+            )}
+            {awayBannerView}
             <View style={styles.fsHonestBox}>
               <Text style={styles.fsHonestText}>
                 {dndActive
                   ? 'System DND active (starred/repeat calls & alarms allowed). PulseLife reminders paused.'
                   : dndBannerMsg ?? 'PulseLife reminders paused. System DND is not active.'}
               </Text>
+              {!dndActive && Platform.OS === 'android' && (
+                <Pressable onPress={handleFixDnd} style={styles.fsDndBtn}>
+                  <Text style={styles.fsDndBtnText}>
+                    {caps && !caps.hasPolicyAccess ? 'Grant Do Not Disturb access' : 'Turn on Do Not Disturb'}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
 
@@ -1053,6 +1335,103 @@ export default function FocusScreen() {
                 />
               </View>
             </View>
+            <Text style={styles.cardTitle}>Away Detection</Text>
+            <Text style={styles.subHint}>
+              Notices when you leave PulseLife during a session (home button, switching apps, a call screen). It cannot
+              tell the home screen from another app, so it reports "left the app".
+            </Text>
+            <View style={styles.rowGap}>
+              {(['off', 'gentle', 'strict'] as const).map((m) => (
+                <Pressable
+                  key={m}
+                  onPress={() => setSettings(saveFocusSettingsLocal({ awayMode: m }))}
+                  style={[styles.modeChip, settings.awayMode === m && styles.modeChipActive]}
+                >
+                  <Text style={[styles.modeChipText, settings.awayMode === m && styles.modeChipTextActive]}>
+                    {m === 'off' ? 'Off' : m === 'gentle' ? 'Gentle' : 'Strict'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.subHint}>
+              {settings.awayMode === 'off'
+                ? 'Nothing is tracked when you leave the app.'
+                : settings.awayMode === 'gentle'
+                  ? 'Counts each absence, nudges you to come back, and lowers your focus score. The timer keeps running.'
+                  : 'Pauses the timer while you are away. If you stay away too long, the session is ended.'}
+            </Text>
+            {settings.awayMode !== 'off' && (
+              <>
+                <View style={styles.rowGap}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Ignore under (s)</Text>
+                    <TextInput
+                      value={String(settings.awayGraceS)}
+                      onChangeText={(t) => {
+                        const n = Math.round(Number(t));
+                        if (Number.isFinite(n) && n >= 0) setSettings(saveFocusSettingsLocal({ awayGraceS: n }));
+                      }}
+                      keyboardType="number-pad"
+                      style={styles.input}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Nudge after (s)</Text>
+                    <TextInput
+                      value={String(settings.awayNudgeS)}
+                      onChangeText={(t) => {
+                        const n = Math.round(Number(t));
+                        if (Number.isFinite(n) && n > 0) setSettings(saveFocusSettingsLocal({ awayNudgeS: n }));
+                      }}
+                      keyboardType="number-pad"
+                      style={styles.input}
+                    />
+                  </View>
+                  {settings.awayMode === 'strict' && (
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.label}>End after (min)</Text>
+                      <TextInput
+                        value={String(settings.awayAbandonMin)}
+                        onChangeText={(t) => {
+                          const n = Math.round(Number(t));
+                          if (Number.isFinite(n) && n >= 0) setSettings(saveFocusSettingsLocal({ awayAbandonMin: n }));
+                        }}
+                        keyboardType="number-pad"
+                        style={styles.input}
+                      />
+                    </View>
+                  )}
+                </View>
+                {Platform.OS === 'android' && (
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.label}>Count a locked screen as a distraction</Text>
+                    <Switch
+                      value={settings.awayCountScreenOff}
+                      onValueChange={(v) => setSettings(saveFocusSettingsLocal({ awayCountScreenOff: v }))}
+                    />
+                  </View>
+                )}
+              </>
+            )}
+
+            {Platform.OS === 'android' && (
+              <View style={styles.diagBox}>
+                <Text style={styles.label}>Do Not Disturb troubleshooting</Text>
+                <View style={styles.rowGap}>
+                  <Pressable onPress={runDndDiagnostics} disabled={diagBusy} style={styles.secondaryPill}>
+                    <Text style={styles.secondaryPillText}>Check status</Text>
+                  </Pressable>
+                  <Pressable onPress={runDndTest} disabled={diagBusy} style={styles.secondaryPill}>
+                    <Text style={styles.secondaryPillText}>Test for 5 s</Text>
+                  </Pressable>
+                  <Pressable onPress={() => openDndAccessSettings()} style={styles.secondaryPill}>
+                    <Text style={styles.secondaryPillText}>Access settings</Text>
+                  </Pressable>
+                </View>
+                {diagText && <Text style={styles.diagText}>{diagText}</Text>}
+              </View>
+            )}
+
             <Text style={styles.subHint}>
               iOS Screen Time / FamilyControls blocking is disabled behind a feature flag (requires Apple com.apple.developer.family-controls entitlement).
             </Text>
@@ -1146,6 +1525,19 @@ const styles = StyleSheet.create({
   fsSub: { fontSize: 14, fontWeight: '700', color: '#94A3B8' },
   fsHonestBox: { backgroundColor: '#1E293B', borderRadius: 14, padding: 12, marginTop: 12 },
   fsHonestText: { color: '#CBD5E1', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  fsAwayLine: { color: '#94A3B8', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  fsDndBtn: { marginTop: 10, alignSelf: 'center', backgroundColor: colors.brand.indigo, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 },
+  fsDndBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  awayBannerBox: { backgroundColor: '#FEF3C7', borderRadius: 14, padding: 12, marginHorizontal: 16, marginTop: 8, gap: 8 },
+  awayBannerText: { color: '#92400E', fontSize: 13, fontWeight: '700' },
+  awayBtn: { flex: 1, backgroundColor: '#FFFFFF', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, alignItems: 'center' },
+  awayBtnText: { color: '#92400E', fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  modeChip: { flex: 1, paddingVertical: 10, borderRadius: 12, backgroundColor: colors.surfaceSubtle, alignItems: 'center' },
+  modeChipActive: { backgroundColor: colors.brand.indigo },
+  modeChipText: { fontSize: 13, fontWeight: '800', color: colors.slate.primary },
+  modeChipTextActive: { color: colors.surface },
+  diagBox: { backgroundColor: colors.surfaceSubtle, borderRadius: 14, padding: 12, gap: 8 },
+  diagText: { fontSize: 12, color: colors.slate.primary, lineHeight: 18 },
   fsControls: { flexDirection: 'row', gap: 10 },
   fsBtn: { flex: 1, paddingVertical: 16, borderRadius: 16, alignItems: 'center' },
   fsBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
