@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
@@ -49,6 +49,25 @@ import {
   searchFoodsLocal,
   updateMealItemGramsLocal,
 } from '../../lib/sqlite';
+import {
+  copyMealsBetweenDatesLocal,
+  deleteUserMealLocal,
+  DishV2Item,
+  FoodServingMeasure,
+  FoodV2Item,
+  getFoodServingsLocal,
+  initFoodLibraryAsset,
+  listDishesV2Local,
+  listFavoriteFoodsV2Local,
+  listRecentFoodsV2Local,
+  listUserMealsLocal,
+  recordRecentFoodLocal,
+  saveFoodOverrideLocal,
+  saveUserMealLocal,
+  searchFoodsV2Local,
+  toggleFavoriteFoodLocal,
+  UserMealRecord,
+} from '../../lib/sqlite-food-v2';
 
 const SLOTS: MealSlot[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 const SLOT_LABELS = ['Breakfast', 'Lunch', 'Snack', 'Dinner'];
@@ -88,14 +107,26 @@ export default function NutritionScreen() {
 
   // ── Add Meal Modal State (M3) ──
   const [addModalOpen, setAddModalOpen] = useState(false);
-  // Bumped whenever a custom food is saved/deleted so the search lists re-query the database.
+  // Bumped whenever a custom food, favorite, override, or meal is saved/deleted.
   const [foodsVersion, setFoodsVersion] = useState(0);
   // Barcode of an unknown product the user is adding by hand; attached to the custom food on save.
   const [pendingBarcode, setPendingBarcode] = useState<string | null>(null);
   const [addModeIndex, setAddModeIndex] = useState(0); // 0=Search, 1=Custom
+  const [libraryTabIndex, setLibraryTabIndex] = useState(0); // 0=Search, 1=Recent, 2=Favorites, 3=My Meals, 4=Dishes
   const [modalQuery, setModalQuery] = useState('');
-  const [modalSelectedFood, setModalSelectedFood] = useState<LocalFood | null>(null);
+  const [modalSelectedFood, setModalSelectedFood] = useState<FoodV2Item | null>(null);
   const [modalGramsStr, setModalGramsStr] = useState('140');
+  const [overrideModalOpen, setOverrideModalOpen] = useState(false);
+  const [overrideKcalStr, setOverrideKcalStr] = useState('');
+  const [overrideProtStr, setOverrideProtStr] = useState('');
+  const [overrideCarbStr, setOverrideCarbStr] = useState('');
+  const [overrideFatStr, setOverrideFatStr] = useState('');
+
+  useEffect(() => {
+    initFoodLibraryAsset().then((ok) => {
+      if (ok) setFoodsVersion((v) => v + 1);
+    });
+  }, []);
   const [customName, setCustomName] = useState('');
   const [customGramsStr, setCustomGramsStr] = useState('100');
   const [customKcalStr, setCustomKcalStr] = useState('165');
@@ -118,8 +149,16 @@ export default function NutritionScreen() {
   const [snapPhotoUri, setSnapPhotoUri] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<OfflineSnapCandidate[]>([]);
 
-  const modalSearchResults = useMemo(() => searchFoodsLocal(modalQuery), [modalQuery, foodsVersion]);
-  const m2SearchResults = useMemo(() => searchFoodsLocal(m2Query), [m2Query, foodsVersion]);
+  const modalSearchResults = useMemo(() => searchFoodsV2Local(modalQuery, 40), [modalQuery, foodsVersion]);
+  const m2SearchResults = useMemo(() => searchFoodsV2Local(m2Query, 40), [m2Query, foodsVersion]);
+  const recentFoods = useMemo(() => listRecentFoodsV2Local(25), [foodsVersion]);
+  const favoriteFoods = useMemo(() => listFavoriteFoodsV2Local(), [foodsVersion]);
+  const userMeals = useMemo(() => listUserMealsLocal(), [foodsVersion]);
+  const dishItems = useMemo(() => listDishesV2Local(modalQuery, 40), [modalQuery, foodsVersion]);
+  const selectedServings: FoodServingMeasure[] = useMemo(
+    () => (modalSelectedFood ? getFoodServingsLocal(modalSelectedFood.id) : []),
+    [modalSelectedFood]
+  );
 
   const modalPreview = useMemo(() => {
     const g = Math.max(1, parseDecimal(modalGramsStr) || 100);
@@ -151,6 +190,8 @@ export default function NutritionScreen() {
         return;
       }
       const g = Math.max(1, parseDecimal(modalGramsStr) || 100);
+      recordRecentFoodLocal(modalSelectedFood.id);
+      setFoodsVersion((v) => v + 1);
       setDayMeals(
         addMealItemLocal({
           dateStr: selectedDate,
@@ -213,8 +254,10 @@ export default function NutritionScreen() {
     setAddModalOpen(false);
   };
 
-  const handleQuickAddFood = (food: LocalFood) => {
+  const handleQuickAddFood = (food: LocalFood | FoodV2Item) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    recordRecentFoodLocal(food.id);
+    setFoodsVersion((v) => v + 1);
     setDayMeals(
       addMealItemLocal({
         dateStr: selectedDate,
@@ -229,6 +272,79 @@ export default function NutritionScreen() {
       })
     );
     Alert.alert('Logged', `Added ${food.name} (${food.serving_g || 100}g) to ${SLOT_LABELS[slotIndex]}.`);
+  };
+
+  const handleLogDish = (dish: DishV2Item) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setDayMeals(
+      addMealItemLocal({
+        dateStr: selectedDate,
+        slot: activeSlot,
+        foodId: dish.id,
+        name: `${dish.name} (est.)`,
+        grams: dish.serving_g || dish.total_grams,
+        per_100g_kcal: dish.per_100g_kcal,
+        per_100g_protein: dish.per_100g_protein,
+        per_100g_carb: dish.per_100g_carb,
+        per_100g_fat: dish.per_100g_fat,
+      })
+    );
+    setAddModalOpen(false);
+  };
+
+  const handleLogUserMeal = (meal: UserMealRecord) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    let updated = dayMeals;
+    for (const ing of meal.ingredients) {
+      updated = addMealItemLocal({
+        dateStr: selectedDate,
+        slot: activeSlot,
+        foodId: ing.food_id,
+        name: ing.food_name,
+        grams: ing.grams,
+        per_100g_kcal: ing.per_100g_kcal,
+        per_100g_protein: ing.per_100g_protein,
+        per_100g_carb: ing.per_100g_carb,
+        per_100g_fat: ing.per_100g_fat,
+      });
+    }
+    setDayMeals(updated);
+    setAddModalOpen(false);
+  };
+
+  const handleCopyYesterday = () => {
+    const yesterday = shiftDateStr(selectedDate, -1);
+    const copied = copyMealsBetweenDatesLocal(yesterday, selectedDate);
+    if (copied === 0) {
+      Alert.alert('Nothing to copy', 'No meals were logged yesterday.');
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setDayMeals(getDayMealsLocal(selectedDate));
+    Alert.alert('Copied', `Copied ${copied} item(s) from ${formatReadableDate(yesterday)}.`);
+  };
+
+  const handleSaveSlotAsMeal = () => {
+    if (activeSlotData.items.length === 0) {
+      Alert.alert('Empty Slot', `Log at least one food in ${SLOT_LABELS[slotIndex]} first.`);
+      return;
+    }
+    const mealName = `${SLOT_LABELS[slotIndex]} (${activeSlotData.items[0].name.split(',')[0]})`;
+    saveUserMealLocal({
+      name: mealName,
+      items: activeSlotData.items.map((it) => ({
+        food_id: it.food_id,
+        name: it.name,
+        grams: it.grams,
+        per_100g_kcal: it.per_100g_kcal,
+        per_100g_protein: it.per_100g_protein,
+        per_100g_carb: it.per_100g_carb,
+        per_100g_fat: it.per_100g_fat,
+      })),
+    });
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setFoodsVersion((v) => v + 1);
+    Alert.alert('Saved to My Meals', `"${mealName}" is now reusable in Add Meal → My Meals.`);
   };
 
   const handleBarcodeLookup = (codeOverride?: string) => {
@@ -429,9 +545,17 @@ export default function NutritionScreen() {
                 <Text style={styles.cardTitle}>
                   {SLOT_LABELS[slotIndex]} ({activeSlotData.totals.kcal} kcal)
                 </Text>
-                <Pressable onPress={() => setAddModalOpen(true)} style={styles.secondaryPill}>
-                  <Text style={styles.secondaryPillText}>+ Add</Text>
-                </Pressable>
+                <View style={styles.rowGap}>
+                  <Pressable onPress={handleCopyYesterday} style={styles.secondaryPill}>
+                    <Text style={styles.secondaryPillText}>Copy Yday</Text>
+                  </Pressable>
+                  <Pressable onPress={handleSaveSlotAsMeal} style={styles.secondaryPill}>
+                    <Text style={styles.secondaryPillText}>Save Meal</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setAddModalOpen(true)} style={styles.secondaryPill}>
+                    <Text style={styles.secondaryPillText}>+ Add</Text>
+                  </Pressable>
+                </View>
               </View>
 
               {activeSlotData.items.length === 0 ? (
@@ -693,36 +817,176 @@ export default function NutritionScreen() {
           <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
             {addModeIndex === 0 ? (
               <>
-                <TextInput
-                  value={modalQuery}
-                  onChangeText={setModalQuery}
-                  placeholder="Search foods..."
-                  style={styles.input}
+                <NativeSegmentedControl
+                  values={['Search', 'Recent', 'Favs', 'My Meals', 'Dishes']}
+                  selectedIndex={libraryTabIndex}
+                  onChange={(e) => setLibraryTabIndex(e.nativeEvent.selectedSegmentIndex)}
                 />
-                <View style={{ maxHeight: 200 }}>
-                  <ScrollView nestedScrollEnabled>
-                    {modalSearchResults.slice(0, 40).map((f) => (
-                      <Pressable
-                        key={f.id}
-                        onPress={() => setModalSelectedFood(f)}
-                        style={[
-                          styles.foodRow,
-                          modalSelectedFood?.id === f.id && styles.foodRowSelected,
-                        ]}
-                      >
-                        <Text style={styles.foodName}>{f.name}</Text>
-                        <Text style={styles.foodMeta}>{f.per_100g_kcal} kcal/100g</Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                </View>
-                <Text style={styles.label}>Portion (grams)</Text>
-                <TextInput
-                  value={modalGramsStr}
-                  onChangeText={setModalGramsStr}
-                  keyboardType="decimal-pad"
-                  style={styles.input}
-                />
+
+                {(libraryTabIndex === 0 || libraryTabIndex === 4) && (
+                  <TextInput
+                    value={modalQuery}
+                    onChangeText={setModalQuery}
+                    placeholder={
+                      libraryTabIndex === 4
+                        ? 'Search dishes (e.g. Dal, Chicken Bowl)...'
+                        : 'Search 3,600+ foods, aliases (roti, dal)...'
+                    }
+                    style={styles.input}
+                  />
+                )}
+
+                {libraryTabIndex === 3 && (
+                  <View style={{ maxHeight: 260 }}>
+                    <ScrollView nestedScrollEnabled>
+                      {userMeals.length === 0 ? (
+                        <Text style={styles.emptyText}>No saved meals yet. Tap "Save Meal" on any diary slot.</Text>
+                      ) : (
+                        userMeals.map((m) => (
+                          <View key={m.id} style={styles.foodRow}>
+                            <Pressable onPress={() => handleLogUserMeal(m)} style={{ flex: 1 }}>
+                              <Text style={styles.foodName}>{m.name}</Text>
+                              <Text style={styles.foodMeta}>
+                                {Math.round((m.per_100g_kcal * m.total_grams) / 100)} kcal · {m.ingredients.length} ingredients (tap to log)
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                deleteUserMealLocal(m.id);
+                                setFoodsVersion((v) => v + 1);
+                              }}
+                              style={{ padding: 4 }}
+                            >
+                              <Ionicons name="trash-outline" size={18} color={colors.accent.coral} />
+                            </Pressable>
+                          </View>
+                        ))
+                      )}
+                    </ScrollView>
+                  </View>
+                )}
+
+                {libraryTabIndex === 4 && (
+                  <View style={{ maxHeight: 260 }}>
+                    <ScrollView nestedScrollEnabled>
+                      {dishItems.map((d) => (
+                        <Pressable key={d.id} onPress={() => handleLogDish(d)} style={styles.foodRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.foodName}>
+                              {d.name} · ESTIMATE
+                            </Text>
+                            <Text style={styles.foodMeta}>
+                              {Math.round((d.per_100g_kcal * d.serving_g) / 100)} kcal / {d.serving_g}g · {d.ingredients.map((i) => `${i.grams}g ${i.food_name.split(',')[0]}`).join(', ')}
+                            </Text>
+                          </View>
+                          <Ionicons name="add-circle" size={22} color={colors.brand.indigo} />
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
+                )}
+
+                {(libraryTabIndex === 0 || libraryTabIndex === 1 || libraryTabIndex === 2) && (
+                  <>
+                    <View style={{ maxHeight: 200 }}>
+                      <ScrollView nestedScrollEnabled>
+                        {(libraryTabIndex === 0
+                          ? modalSearchResults
+                          : libraryTabIndex === 1
+                            ? recentFoods
+                            : favoriteFoods
+                        ).map((f) => (
+                          <View
+                            key={f.id}
+                            style={[
+                              styles.foodRow,
+                              modalSelectedFood?.id === f.id && styles.foodRowSelected,
+                            ]}
+                          >
+                            <Pressable
+                              onPress={() => {
+                                setModalSelectedFood(f);
+                                setModalGramsStr(String(f.serving_g || 100));
+                              }}
+                              style={{ flex: 1 }}
+                            >
+                              <Text style={styles.foodName}>{f.name}</Text>
+                              <Text style={styles.foodMeta}>
+                                {f.per_100g_kcal} kcal/100g · {f.per_100g_protein}g P{f.has_override ? ' · edited' : ''}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                toggleFavoriteFoodLocal(f.id);
+                                setFoodsVersion((v) => v + 1);
+                              }}
+                              style={{ padding: 6 }}
+                            >
+                              <Ionicons
+                                name={f.is_favorite ? 'star' : 'star-outline'}
+                                size={18}
+                                color={f.is_favorite ? '#F59E0B' : colors.slate.secondary}
+                              />
+                            </Pressable>
+                            <Pressable onPress={() => handleQuickAddFood(f)} style={{ padding: 4 }}>
+                              <Ionicons name="add-circle" size={22} color={colors.brand.indigo} />
+                            </Pressable>
+                          </View>
+                        ))}
+                      </ScrollView>
+                    </View>
+
+                    {modalSelectedFood && (
+                      <View style={{ gap: 6 }}>
+                        <View style={styles.rowBetween}>
+                          <Text style={styles.label}>Measure / Portion (grams)</Text>
+                          <Pressable
+                            onPress={() => {
+                              setOverrideKcalStr(String(modalSelectedFood.per_100g_kcal));
+                              setOverrideProtStr(String(modalSelectedFood.per_100g_protein));
+                              setOverrideCarbStr(String(modalSelectedFood.per_100g_carb));
+                              setOverrideFatStr(String(modalSelectedFood.per_100g_fat));
+                              setOverrideModalOpen(true);
+                            }}
+                          >
+                            <Text style={[styles.subHint, { color: colors.brand.indigo, fontWeight: '800' }]}>
+                              Edit Macros
+                            </Text>
+                          </Pressable>
+                        </View>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                          {selectedServings.map((srv) => (
+                            <Pressable
+                              key={srv.id}
+                              onPress={() => setModalGramsStr(String(srv.grams))}
+                              style={styles.secondaryPill}
+                            >
+                              <Text style={styles.secondaryPillText}>
+                                {srv.label} ({srv.grams}g)
+                              </Text>
+                            </Pressable>
+                          ))}
+                          {[100, 150, 200].map((g) => (
+                            <Pressable
+                              key={g}
+                              onPress={() => setModalGramsStr(String(g))}
+                              style={styles.secondaryPill}
+                            >
+                              <Text style={styles.secondaryPillText}>{g}g</Text>
+                            </Pressable>
+                          ))}
+                        </ScrollView>
+                      </View>
+                    )}
+
+                    <TextInput
+                      value={modalGramsStr}
+                      onChangeText={setModalGramsStr}
+                      keyboardType="decimal-pad"
+                      style={styles.input}
+                    />
+                  </>
+                )}
               </>
             ) : (
               <>
@@ -770,6 +1034,69 @@ export default function NutritionScreen() {
               <Text style={styles.primaryBtnText}>Confirm & Log Meal</Text>
             </Pressable>
           </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Local Macro Override Modal */}
+      <Modal
+        visible={overrideModalOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setOverrideModalOpen(false)}
+      >
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Override Macros (per 100g)</Text>
+            <Pressable onPress={() => setOverrideModalOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <View style={{ padding: 16, gap: 12 }}>
+            <Text style={styles.subHint}>{modalSelectedFood?.name}</Text>
+            <Text style={styles.label}>kcal / 100g</Text>
+            <TextInput value={overrideKcalStr} onChangeText={setOverrideKcalStr} keyboardType="decimal-pad" style={styles.input} />
+            <View style={styles.rowGap}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Protein</Text>
+                <TextInput value={overrideProtStr} onChangeText={setOverrideProtStr} keyboardType="decimal-pad" style={styles.input} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Carb</Text>
+                <TextInput value={overrideCarbStr} onChangeText={setOverrideCarbStr} keyboardType="decimal-pad" style={styles.input} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Fat</Text>
+                <TextInput value={overrideFatStr} onChangeText={setOverrideFatStr} keyboardType="decimal-pad" style={styles.input} />
+              </View>
+            </View>
+            <Pressable
+              onPress={() => {
+                if (!modalSelectedFood) return;
+                const kcal = parseDecimal(overrideKcalStr);
+                const protein = parseDecimal(overrideProtStr);
+                const carb = parseDecimal(overrideCarbStr);
+                const fat = parseDecimal(overrideFatStr);
+                if (![kcal, protein, carb, fat].every((n) => Number.isFinite(n) && n >= 0)) {
+                  Alert.alert('Invalid numbers', 'All macro values must be >= 0.');
+                  return;
+                }
+                saveFoodOverrideLocal(modalSelectedFood.id, { kcal, protein, carb, fat });
+                setModalSelectedFood({
+                  ...modalSelectedFood,
+                  per_100g_kcal: kcal,
+                  per_100g_protein: protein,
+                  per_100g_carb: carb,
+                  per_100g_fat: fat,
+                  has_override: true,
+                });
+                setFoodsVersion((v) => v + 1);
+                setOverrideModalOpen(false);
+              }}
+              style={styles.primaryBtn}
+            >
+              <Text style={styles.primaryBtnText}>Save Local Override</Text>
+            </Pressable>
+          </View>
         </SafeAreaView>
       </Modal>
 

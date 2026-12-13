@@ -1,6 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import { dayTotals, Goal, itemMacros, MacroBreakdown, Sex } from '@pulselife/domain';
 import foodsSeed from './foods-seed.json';
+import { getFoodServingsLocal, searchFoodsV2Local } from './sqlite-food-v2';
 
 export type MealSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner';
 
@@ -643,10 +644,28 @@ function stem(word: string): string {
   return word.length > 3 ? word.replace(/(?:es|s)$/, '') : word;
 }
 
+const HOUSEHOLD_MEASURE_GRAMS: Record<string, number> = {
+  roti: 40,
+  chapati: 40,
+  katori: 150,
+  cup: 180,
+  cups: 180,
+  tbsp: 15,
+  tablespoon: 15,
+  tsp: 5,
+  teaspoon: 5,
+  slice: 30,
+  slices: 30,
+  bowl: 250,
+  piece: 80,
+  pieces: 80,
+  serving: 100,
+};
+
 /**
  * Text-only, offline meal parser: splits "200g chicken breast, 2 eggs + rice" into parts and
- * matches each to the local food DB by word overlap. It does NOT look at photos.
- * Supports explicit grams ("200g rice") and counts ("2 eggs" = 2 x the food's serving size).
+ * matches each to the local food DB + Food Library v2 (aliases & household measures) by word overlap.
+ * Supports explicit grams ("200g rice"), household measures ("2 roti, 1 cup rice"), and counts ("2 eggs").
  * Parts with no match are returned in `unmatched` instead of being silently mapped to a random food.
  */
 export function analyzeMealTextOffline(query: string): OfflineSnapResult {
@@ -657,27 +676,56 @@ export function analyzeMealTextOffline(query: string): OfflineSnapResult {
     .filter(Boolean)
     .slice(0, 6);
 
-  const allFoods = db.getAllSync<LocalFood>(`SELECT * FROM local_foods`);
+  const localFoods = db.getAllSync<LocalFood>(`SELECT * FROM local_foods`);
   const candidates: OfflineSnapCandidate[] = [];
   const unmatched: string[] = [];
 
   parts.forEach((part, idx) => {
     const lower = part.toLowerCase();
     const gramMatch = lower.match(/(\d+(?:\.\d+)?)\s*g(?:rams?)?\b/);
-    // A leading bare number that is not a weight/volume unit means a count: "2 eggs", "3 bananas".
-    const countMatch = gramMatch ? null : lower.match(/^\s*(\d+(?:\.\d+)?)\s+(?!ml\b|kg\b|oz\b|g\b)[a-z]/);
+    const measureMatch = gramMatch
+      ? null
+      : lower.match(/^\s*(\d+(?:\.\d+)?)\s+(roti|chapati|katori|cups?|tbsp|tablespoon|tsp|teaspoon|slices?|bowl|pieces?|serving)\b/i);
+    const countMatch =
+      gramMatch || measureMatch ? null : lower.match(/^\s*(\d+(?:\.\d+)?)\s+(?!ml\b|kg\b|oz\b|g\b)[a-z]/);
     const words = lower
-      .replace(/\d+(?:\.\d+)?\s*(?:g(?:rams?)?|ml|kg|oz)?\b/g, ' ')
+      .replace(/\d+(?:\.\d+)?\s*(?:g(?:rams?)?|ml|kg|oz|roti|chapati|katori|cups?|tbsp|tablespoon|tsp|teaspoon|slices?|bowl|pieces?|serving)?\b/g, ' ')
       .split(/[^a-z]+/)
       .filter((w) => w.length > 2 && !SNAP_STOPWORDS.has(w))
       .map(stem);
 
+    const searchWords =
+      words.length > 0
+        ? words
+        : measureMatch
+          ? [stem(measureMatch[2].toLowerCase())]
+          : [];
+
+    const v2Matches: LocalFood[] =
+      searchWords.length > 0
+        ? searchFoodsV2Local(searchWords.join(' '), 12).map((f) => ({
+            id: f.id,
+            name: f.name,
+            brand: f.brand,
+            barcode: f.barcode,
+            per_100g_kcal: f.per_100g_kcal,
+            per_100g_protein: f.per_100g_protein,
+            per_100g_carb: f.per_100g_carb,
+            per_100g_fat: f.per_100g_fat,
+            serving_g: f.serving_g,
+            source: f.source,
+          }))
+        : [];
+
+    const poolMap = new Map<string, LocalFood>();
+    for (const f of localFoods) poolMap.set(f.id, f);
+    for (const f of v2Matches) if (!poolMap.has(f.id)) poolMap.set(f.id, f);
+
     let best: LocalFood | null = null;
     let bestScore = 0;
-    for (const f of allFoods) {
+    for (const f of poolMap.values()) {
       const name = f.name.toLowerCase();
-      // +1 for a substring hit, +1 more if it is a whole word ("oats" must not prefer "oatmeal").
-      const score = words.reduce(
+      const score = searchWords.reduce(
         (acc, w) => acc + (name.includes(w) ? 1 : 0) + (new RegExp(`\\b${w}(?:e?s)?\\b`).test(name) ? 1 : 0),
         0
       );
@@ -693,6 +741,11 @@ export function analyzeMealTextOffline(query: string): OfflineSnapResult {
       }
     }
 
+    if (!best && v2Matches.length > 0) {
+      best = v2Matches[0];
+      bestScore = Math.max(1, searchWords.length);
+    }
+
     if (!best || bestScore === 0) {
       unmatched.push(part);
       return;
@@ -703,12 +756,18 @@ export function analyzeMealTextOffline(query: string): OfflineSnapResult {
     if (gramMatch) {
       grams = Math.min(2000, Math.max(10, Number(gramMatch[1])));
       explicit = true;
+    } else if (measureMatch) {
+      const qty = Number(measureMatch[1]) || 1;
+      const unitKey = measureMatch[2].toLowerCase();
+      const srv = getFoodServingsLocal(best.id).find((s) => s.label.toLowerCase().includes(unitKey));
+      const unitGrams = srv?.grams ?? HOUSEHOLD_MEASURE_GRAMS[unitKey] ?? best.serving_g ?? 100;
+      grams = Math.min(2000, Math.max(10, Math.round(qty * unitGrams)));
+      explicit = true;
     } else if (countMatch) {
       grams = Math.min(2000, Math.max(10, Math.round(Number(countMatch[1]) * (best.serving_g || 100))));
       explicit = true;
     }
-    // Confidence gate: explicit amount and most words matched = high; otherwise ask the user to confirm.
-    const coverage = words.length ? bestScore / (words.length * 2) : 0;
+    const coverage = searchWords.length ? bestScore / (searchWords.length * 2) : 0;
     const confidence = explicit && coverage >= 0.5 ? (gramMatch ? 0.92 : 0.8) : 0.62;
     candidates.push({
       id: makeId(`cand_${idx}`),

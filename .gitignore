@@ -40,3 +40,5 @@ dist-mobile/*.apk
 Thumbs.db
 .vscode/
 .idea/
+
+.cache/

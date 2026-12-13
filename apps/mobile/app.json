@@ -43,7 +43,8 @@
         }
       ],
       "expo-notifications",
-      "./modules/pulselife-interruption/plugin/withPulseLifeInterruption"
+      "./modules/pulselife-interruption/plugin/withPulseLifeInterruption",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true

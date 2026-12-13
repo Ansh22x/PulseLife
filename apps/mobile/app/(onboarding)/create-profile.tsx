@@ -16,6 +16,11 @@ import { Goal, Sex } from '@pulselife/domain';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { useProfile } from '../../lib/profile-context';
 import { computeTargets, parseDecimal, validateBiometrics } from '../../lib/targets';
+import {
+  listRegionPacksLocal,
+  RegionPackInfo,
+  setRegionPackEnabledLocal,
+} from '../../lib/sqlite-food-v2';
 
 const ACTIVITY_OPTIONS = [
   { label: 'Sedentary (1.2x)', value: 1.2 },
@@ -40,6 +45,7 @@ export default function CreateProfileScreen() {
   const [sex, setSex] = useState<Sex>('male');
   const [goal, setGoal] = useState<Goal>('lose');
   const [activityFactor, setActivityFactor] = useState<number>(1.55);
+  const [packs, setPacks] = useState<RegionPackInfo[]>(() => listRegionPacksLocal());
 
   const preview = useMemo(() => {
     // computeTargets clamps to plausible ranges, so a half-typed field can never crash the preview.
@@ -191,6 +197,24 @@ export default function CreateProfileScreen() {
                     ]}
                   >
                     {a.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.label}>Food Region Packs (Optional)</Text>
+            <View style={styles.wrapRow}>
+              {packs.map((p) => (
+                <Pressable
+                  key={p.id}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setPacks(setRegionPackEnabledLocal(p.id, !p.enabled));
+                  }}
+                  style={[styles.chipBtn, p.enabled && styles.segmentBtnActive]}
+                >
+                  <Text style={[styles.segmentText, p.enabled && styles.segmentTextActive]}>
+                    {p.label}
                   </Text>
                 </Pressable>
               ))}

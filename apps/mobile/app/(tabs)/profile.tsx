@@ -1,21 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Goal, Sex } from '@pulselife/domain';
 import { colors, radii } from '@pulselife/ui-tokens';
 import { useProfile } from '../../lib/profile-context';
 import { computeTargets, parseDecimal, validateBiometrics } from '../../lib/targets';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
+import {
+  listRegionPacksLocal,
+  RegionPackInfo,
+  setRegionPackEnabledLocal,
+} from '../../lib/sqlite-food-v2';
 
 export default function ProfileScreen() {
   const { profile, saveProfile, resetProfile } = useProfile();
@@ -28,6 +36,8 @@ export default function ProfileScreen() {
   const [goal, setGoal] = useState<Goal>(profile?.goal ?? 'lose');
   const [activityFactor, setActivityFactor] = useState<number>(profile?.activityFactor ?? 1.55);
   const [remindersOn, setRemindersOn] = useState(false);
+  const [packs, setPacks] = useState<RegionPackInfo[]>(() => listRegionPacksLocal());
+  const [licencesOpen, setLicencesOpen] = useState(false);
 
   useEffect(() => {
     getDailyRemindersEnabled().then(setRemindersOn);
@@ -36,6 +46,7 @@ export default function ProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       getDailyRemindersEnabled().then(setRemindersOn);
+      setPacks(listRegionPacksLocal());
     }, [])
   );
 
@@ -271,6 +282,30 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {/* Food Region Packs Card */}
+        <View style={styles.card}>
+          <Text style={styles.kicker}>FOOD LIBRARY v2 · REGION PACKS</Text>
+          <Text style={styles.sectionTitle}>Regional Food Packs</Text>
+          <Text style={styles.sub}>
+            Core (~1,650 USDA foods) is always active. Toggle regional packs to tailor search & dishes.
+          </Text>
+          {packs.map((p) => (
+            <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>{p.label}</Text>
+                <Text style={styles.sub}>{p.description}</Text>
+              </View>
+              <Switch
+                value={p.enabled}
+                onValueChange={(val) => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setPacks(setRegionPackEnabledLocal(p.id, val));
+                }}
+              />
+            </View>
+          ))}
+        </View>
+
         {/* Offline & Serverless Status Card */}
         <View style={styles.card}>
           <Text style={styles.kicker}>PRIVATE & OFFLINE</Text>
@@ -279,8 +314,43 @@ export default function ProfileScreen() {
             PulseLife works fully offline. Your profile, meals, workouts, plans and weigh-ins live only in this
             phone's local database; nothing is uploaded and no account is needed. Deleting the app deletes your data.
           </Text>
+          <Pressable onPress={() => setLicencesOpen(true)} style={styles.segmentBtn}>
+            <Text style={styles.segmentText}>Data Sources & Licences</Text>
+          </Pressable>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={licencesOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setLicencesOpen(false)}
+      >
+        <SafeAreaView style={styles.container}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            <Text style={styles.sectionTitle}>Data Sources & Licences</Text>
+            <Pressable onPress={() => setLicencesOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+            <View style={styles.card}>
+              <Text style={styles.kicker}>USDA FOODDATA CENTRAL (SR LEGACY)</Text>
+              <Text style={styles.sectionTitle}>Public Domain (CC0 1.0)</Text>
+              <Text style={styles.sub}>
+                Core foods, regional food selections, and household portion weights are sourced from U.S. Department of Agriculture (USDA), Agricultural Research Service, FoodData Central (SR Legacy). Public domain — no proprietary nutrition values are invented.
+              </Text>
+            </View>
+            <View style={styles.card}>
+              <Text style={styles.kicker}>COMMON DISHES & ESTIMATES</Text>
+              <Text style={styles.sectionTitle}>Ingredient-Computed Estimates</Text>
+              <Text style={styles.sub}>
+                Pre-built dishes in the "Dishes" tab are computed deterministically from USDA FoodData Central ingredient weights and flagged as "ESTIMATE". Packaged products should always be verified against their physical nutrition label.
+              </Text>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }

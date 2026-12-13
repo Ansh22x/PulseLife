@@ -18,4 +18,7 @@ config.resolver.nodeModulesPaths = [
 // Prevent Metro from walking up directories inconsistently with hoisted pnpm
 config.resolver.disableHierarchicalLookup = true;
 
+// Bundle pre-built SQLite food library asset
+config.resolver.assetExts = [...(config.resolver.assetExts || []), 'db'];
+
 module.exports = config;
