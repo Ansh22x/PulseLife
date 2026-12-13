@@ -36,6 +36,7 @@ import {
   hasWorkoutOn,
 } from '../../lib/sqlite-fitness';
 import { computeTargets, waterTargetMl } from '../../lib/targets';
+import { getFocusStatsLocal } from '../../lib/sqlite-focus';
 import { useTodayRollover } from '../../lib/useTodayRollover';
 import { useProfile } from '../../lib/profile-context';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
@@ -80,6 +81,7 @@ export default function TodayScreen() {
   const [mealTotals, setMealTotals] = useState(() => getDayMealsLocal(selectedDate).dayTotals);
   const [weightSummary, setWeightSummary] = useState(() => getWeightTrendLocal(goalVal, wKg));
   const [nextPlanDay, setNextPlanDay] = useState(() => loadNextPlanDay(goalVal));
+  const [focusSummary, setFocusSummary] = useState(() => getFocusStatsLocal(selectedDate));
   const consumedKcal = mealTotals.kcal;
   const proteinG = mealTotals.protein_g;
   const carbG = mealTotals.carb_g;
@@ -118,6 +120,7 @@ export default function TodayScreen() {
     );
     setWeightSummary(getWeightTrendLocal(goalVal, wKg));
     setNextPlanDay(loadNextPlanDay(goalVal));
+    setFocusSummary(getFocusStatsLocal(selectedDate));
   }, [selectedDate, goalVal, wKg, waterTarget, proteinTargetG]);
 
   useEffect(() => {
@@ -433,6 +436,40 @@ export default function TodayScreen() {
                 </Text>
                 <Text style={[styles.weightBoxVal, { color: colors.brand.indigo }]}>
                   {emaWeightKg.toFixed(1)} kg
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Focus & Study Summary Card */}
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <View>
+                <Text style={styles.kicker}>FOCUS & STUDY</Text>
+                <Text style={styles.cardTitle}>
+                  {focusSummary.todayMin} min today · {focusSummary.currentStreak}d streak
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => router.push('/(tabs)/focus' as any)}
+                style={styles.secondaryPill}
+              >
+                <Text style={styles.secondaryPillText}>Open Focus</Text>
+              </Pressable>
+            </View>
+            <View style={styles.weightTeaserRow}>
+              <View style={styles.weightBox}>
+                <Text style={styles.weightBoxLabel}>Focus / Study</Text>
+                <Text style={styles.weightBoxVal}>
+                  {focusSummary.todayFocusMin}m / {focusSummary.todayStudyMin}m
+                </Text>
+              </View>
+              <View style={[styles.weightBox, { backgroundColor: colors.macro.caloriesBg }]}>
+                <Text style={[styles.weightBoxLabel, { color: colors.brand.indigo }]}>
+                  7-Day Total
+                </Text>
+                <Text style={[styles.weightBoxVal, { color: colors.brand.indigo }]}>
+                  {focusSummary.weekMin} min
                 </Text>
               </View>
             </View>

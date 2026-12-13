@@ -1,57 +1,57 @@
-# PulseLife code review (mobile branch)
+# PulseLife — Focus, Study & Food Library v2 Review
 
-Static review + fixes in two rounds. The app was **not** run on a device/emulator (no React Native toolchain in
-the review environment). What *was* verified by running code: all domain math (profiles, macros, trend, planner),
-the meal-text parser, and the food-data energy audit. The rest was syntax-checked and type-checked with third-party
-modules stubbed. **Run `pnpm install` (the lockfile is stale after dependency removals), then walk the manual
-checklist at the bottom on a real device.**
+## 1. What Was Built
 
-Product decisions applied in round 2: **the app is fully offline** (sync/sign-in removed, no network lookups).
+### Phase 1 — Focus Mode + Study Zone
+- **Domain (`packages/domain/src/focus.ts`, `focus.test.ts`):** Pure timestamp-based elapsed/remaining calculations (`computeSessionElapsedSeconds`, `computeSessionRemainingSeconds` clamped >= 0 against backward clock jumps), Pomodoro cycle planner (`buildPomodoroCycle`, default 25/5 x4 -> 15m, customizable), midnight-crossing local day splitter (`splitSessionAcrossLocalDays`), daily streaks (`computeFocusStreaks`), and today/7d/30d/per-subject stats (`computeFocusStats`).
+- **SQLite Layer (`apps/mobile/lib/sqlite-focus.ts`, `apps/mobile/test/sqlite-focus.test.mjs`):** Idempotent migrations (`study_subjects`, `focus_sessions` with `PRAGMA table_info` + `ALTER TABLE` for `paused_at`, `focus_settings`), subject CRUD/archive, session lifecycle (`start`, `pause`, `resume`, `finish`, manual add/edit/delete), and `clearFocusDataLocal()` on profile reset. Tested with a `node:sqlite` (`DatabaseSync`) harness.
+- **Native Interruption Module (`apps/mobile/modules/pulselife-interruption/`):**
+  - Requires a **development build / prebuild** (Expo Go does not load local native modules).
+  - Android Kotlin (`PulseLifeInterruptionModule.kt`) + Expo config plugin (`withPulseLifeInterruption.js`).
+  - iOS Swift (`PulseLifeInterruptionModule.swift`) with `SetFocusFilterIntent` (`AppIntents`, iOS 16+) and `FAMILY_CONTROLS_ENABLED = false` feature flag.
+- **Notifications & Safety (`apps/mobile/lib/notifications.ts`, `app/_layout.tsx`):** Suppresses PulseLife's own daily check-in reminders during active sessions and restores them on finish/abandon/launch reconciliation; schedules end-of-session alerts on a `bypassDnd` `focus-alarm` Android channel.
+- **Focus Tab (`apps/mobile/app/(tabs)/focus.tsx`):** `Focus | Study | Stats` sub-tabs, distraction-free full-screen timer (`expo-keep-awake`), kill-and-reconcile banner, subject management, session history, daily bar chart, Focus Settings modal, and iOS Study Focus setup guide.
 
-## Round 1 - critical correctness fixes
+### Phase 2 — Food Library v2 (Offline)
+- **Build Pipeline & Quality Gate (`scripts/build-food-db.mjs`):** Builds `apps/mobile/assets/food-library.db` (1.30 MB, < 8 MB limit) from public-domain USDA FoodData Central SR Legacy CSVs: 3,690 foods (1,650 core + 340 per pack across `south_asian`, `east_asian`, `mediterranean`, `middle_eastern`, `latin_american`, `us_western`), USDA household `servings`, and 168 ingredient-computed dishes (`is_estimate = 1`). Quality gate enforces energy check (within 15% of `4P + 4C + 9F`, alcohol excepted), no duplicates, no negatives, per-100g sanity bounds, and minimum pack counts (wired into `.github/workflows/ci.yml`).
+- **Offline SQLite v2 (`apps/mobile/lib/sqlite-food-v2.ts`, `apps/mobile/test/sqlite-food-v2.test.mjs`):** Region pack toggles, FTS5 search (when available in `expo-sqlite`) with indexed `LIKE` + Levenshtein-1 typo-tolerant fallback, favorites, recents, `user_meals` ("Save Meal"), `food_overrides`, and `copyMealsBetweenDatesLocal`.
+- **UI & Meal Snap (`nutrition.tsx`, `profile.tsx`, `create-profile.tsx`, `sqlite.ts`):** `Search | Recent | Favs | My Meals | Dishes` tabs, household measure chips, **Copy Yday**, **Save Meal**, local macro override editor, region pack toggles, **Data Sources & Licences** modal, and household measure support (`"2 roti, 1 cup rice"`) in `analyzeMealTextOffline`.
 
-| Problem | Fix |
-|---|---|
-| `macroSplit` threw for realistic profiles (e.g. 120 kg / 140 cm / 76 y / sedentary / lose) and runs during render, so the app crashed on every launch once such a profile was saved. | Scales protein/fat to the budget; 0 throws over 842k profile+adjustment combinations; regression tests. |
-| Profile inputs unvalidated (7.8 kg, 1.75 cm accepted); preview clamped but Save stored raw. | `lib/targets.ts`: `validateBiometrics`, `parseDecimal`, crash-proof `computeTargets`. |
-| 14 fake demo weigh-ins injected for every user (and re-injected after deleting all). | Removed; legacy rows deleted on upgrade; onboarding weight becomes the first real entry. |
-| "Apply calorie adjustment" did nothing. | Persisted adjustment, safety floor, real undo, 14-day cooldown. |
-| Trend/weekly-rate assumed daily entries. | One entry per day, date-aware `weeklyRateByDate`. |
-| Meal parser split "sandwich" at "and"; unknown foods mapped to random food. | Word-boundary parsing, scored matching, unmatched items reported. |
-| Barcode UPC-A vs EAN-13 mismatch; ghost sets showed the current session; rest timer froze in background and double-alerted; invalid set created empty session; reset left old data; Android 13 notification prompt; root-gate navigation race; deprecated `SafeAreaView`. | Fixed (see git history / patch). |
+### Phase 3 — Polish & Verification
+- **Today Focus Card (`apps/mobile/app/(tabs)/index.tsx`):** Displays today's focus/study minutes, 7-day total, current streak, and a quick jump to the **Focus** tab.
 
-## Round 2 - this patch
+---
 
-| Area | Change |
-|---|---|
-| **Sync removed** | Deleted sync queue, `flushSyncQueue`, Supabase client, unreachable sign-in screen, Online/"queued" UI. Dropped deps `@pulselife/supabase`, `expo-apple-authentication`, `expo-auth-session`, `expo-web-browser`, `expo-network`, plus unused `expo-crypto`, `victory-native`, `datetimepicker`; removed `usesAppleSignIn`, the bogus Skia autolinking exclude. Old installs drop the `sync_queue` table. |
-| **Food database** | 22 -> 105 foods (meats, fish, dairy, grains, legumes, vegetables, fruits, nuts, oils, common prepared foods, South Asian staples). **Fixed a data error: "Chicken breast, raw" carried cooked values (165 kcal/31 g protein; raw is ~120/22.5).** Placeholder barcodes removed. Catalog is upserted on every launch so corrections reach existing installs. All values pass an energy-consistency audit (kcal vs 4P+4C+9F; only beer differs, due to alcohol). Values are approximate reference figures (USDA / standard tables); users should treat packaged products as authoritative. |
-| **Custom foods** | Custom foods are now saved, searchable, scannable offline, and deletable (long-press). Unknown barcode -> "Add this product manually" attaches the barcode so the next scan finds it. Multi-word search ("chicken cooked"). |
-| **Meal Snap parser** | Understands counts ("2 eggs", "3 bananas" = count x serving), plurals, whole-word preference ("oats" no longer picks "oatmeal", a 5x calorie error). Still text-only by design; the UI says so. |
-| **Planner rewrite** | `buildDeterministicSplit` now builds plans from movement-pattern slots instead of hardcoded names. 2-6 day splits; goal sets rep ranges (cut = heavier, bulk = more reps); experience sets weekly volume bands; weekly sets balanced per muscle group (chest/back/legs/shoulders always 10-20, verified for 45 split/goal/level combinations on both the 12- and 52-exercise catalogs); compounds first and never trimmed below 3 sets; never substitutes an unrelated exercise (the old planner put **Bench Press into the "core" slot** whenever "Hanging Leg Raise" was missing from the catalog). Equipment filter supported. Web test expectations (labels, volume ranges) still hold. |
-| **Exercise catalog** | 12 -> 52 exercises with movement-pattern tags; upserted on every launch. |
-| **Workout screen** | New "Up next" card shows the plan's next day (rotates by completed sessions) with per-exercise set progress; tapping an exercise selects it and pre-fills weight/reps from last time. Plan generator offers 2-6 days. Logged sets can be deleted (numbering updates). Sessions left open >12 h are auto-closed. |
-| **Checklist & water** | "Auto" items are now derived from real data (weigh-in logged, protein >= 90% of target, water target reached, workout logged) and cannot drift or be toggled by hand. Water target is ~35 ml/kg (was fixed 2,500 ml); undo-last-entry button. |
-| **Midnight rollover** | Today and Nutrition move to the new day if you were viewing "today" when the clock passes midnight or the app resumes. |
-| **CI** | Added domain and mobile `typecheck` steps (mobile typecheck has not been run against the real RN types; fix anything it reports). |
+## 2. Platform Limits & Honest Behaviour
 
-## Known limitations / not done
+- **Android 15+ (API 35+):** Apps cannot mutate the global interruption filter directly; PulseLife creates and activates an app-owned `AutomaticZenRule` with a `ZenPolicy` allowing starred/repeat calls and alarms.
+- **Android 14 and below (API 24–34):** Uses `NotificationManager.setNotificationPolicy` + `setInterruptionFilter(INTERRUPTION_FILTER_PRIORITY)`, saving and restoring the user's previous filter on session end or app launch reconciliation.
+- **Per-app Allow-List (Android):** No public third-party API exists to add specific apps to a `ZenPolicy` bypass list; PulseLife provides a deep-link to system mode settings instead.
+- **iOS:** Third-party apps cannot enable or disable system Focus programmatically. PulseLife silences its own reminders, provides a one-time Study Focus setup guide with an optional `SetFocusFilterIntent` (`AppIntents`, iOS 16+) to react to the user's Study Focus, and keeps `FamilyControls` / Screen Time disabled behind `FAMILY_CONTROLS_ENABLED = false` (requires Apple's `com.apple.developer.family-controls` entitlement).
 
-1. **No photo recognition** (by decision: fully offline). Meal Snap matches typed descriptions to the local database; photos are reference only.
-2. **Food data is a curated reference set, not a complete database.** Branded products must be added once via Custom (then they are reusable). Raw/cooked ambiguity: "chicken breast 200g" matches the *raw* entry when raw/cooked is not stated - the matched name is always shown so the user can change it.
-3. Protein targets use total body weight (high for very heavy users). Macro targets are estimates, not medical advice.
-4. Alcohol calories are not modelled in macros.
-5. The EMA trend uses alpha = 0.1 (~19-day span); the +/-0.4 kg band is decorative.
-6. Seed foods/exercises are upserted by id: do not reuse seed ids for your own data.
-7. Mobile has no automated tests (only the domain package does).
+---
 
-## Manual test checklist (device)
+## 3. Permissions
 
-- Fresh install -> onboarding with 120 kg / 140 cm / 76 y / Sedentary / Lose: no crash, targets shown.
-- Upgrade over the previous build: no demo weigh-ins; Today loads; old foods/exercises still present; `sync_queue` gone.
-- Nutrition: search "chicken cooked"; Custom food saved and found again; scan an unknown barcode -> "Add this product manually" -> scan again finds it; long-press a custom food deletes it.
-- Meal Snap: "2 eggs, 150g rice, pizza" -> eggs (count), rice, pizza (needs confirmation).
-- Workout: generate 2, 4 and 6 day plans; "Up next" shows day 1, finish a session -> day 2; tap an exercise -> weight/reps pre-filled; delete a set; background the app during rest.
-- Today: checklist items tick by themselves after logging weight/water/protein/a set; water Undo; leave the app past midnight and resume.
-- Profile -> Delete everything -> onboarding is empty and no old data returns.
-- Android 13+: reminders toggle shows the permission prompt.
+- `android.permission.ACCESS_NOTIFICATION_POLICY` (optional; deep-linked to system settings — timer continues working without it)
+- `POST_NOTIFICATIONS` (Android 13+ / iOS local timer & reminder notifications)
+- `CAMERA` & Photo Library (`expo-camera`, `expo-image-picker` for barcode scanning and reference meal photos)
+
+---
+
+## 4. Data Sources & Licences
+
+- **USDA FoodData Central (SR Legacy):** U.S. Department of Agriculture, Agricultural Research Service — Public Domain (CC0 1.0). All food macros and household portion weights are sourced directly from USDA CSVs; no nutrition values are invented.
+- **Common Dishes:** Computed deterministically from USDA FoodData Central ingredient weights and explicitly flagged as `ESTIMATE`.
+
+---
+
+## 5. Manual Device Test Checklist
+
+- [ ] **DND Permission Granted (Android 14 vs 15+):** Start Focus session -> verify `AutomaticZenRule` (15+) or Priority Mode (<=14) activates -> verify starred/repeat calls and alarms still ring -> finish/abandon -> verify DND is restored.
+- [ ] **DND Permission Denied:** Deny Notification Policy Access -> start Focus session -> verify honest banner appears and timer still counts down normally.
+- [ ] **Kill App Mid-Session:** Start a Focus/Study session, force-kill the app, wait 2 minutes, relaunch -> verify kill-and-reconcile banner recovers elapsed time; test both **Resume** and **Discard** (and confirm DND is cleaned up on Discard or when launching with no active session).
+- [ ] **Phone Reboot Mid-Session:** Start a session, reboot device, reopen PulseLife -> verify elapsed time from `started_at` reconciles cleanly and DND is restored on finish/discard.
+- [ ] **Timezone / Midnight Crossing:** Run a session across midnight or shift device timezone -> verify `splitSessionAcrossLocalDays` attributes minutes to the correct local calendar days and `useTodayRollover` advances Today/Nutrition.
+- [ ] **iOS Study Focus Setup:** Follow the guided setup in Focus -> attach `PulseLife Study Focus` filter -> toggle Study Focus in Control Center -> verify Focus screen detects the filter state.
+- [ ] **Food Library v2 Upgrade:** Install over an existing build with custom foods and diary entries -> verify `food-library.db` copies cleanly, custom foods/entries are preserved, search aliases (`roti`, `dal`) and household measures work, and Data Sources & Licences opens in Profile.
