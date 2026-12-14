@@ -1,22 +1,66 @@
-import * as SQLite from 'expo-sqlite';
-import {
-  buildDeterministicSplit,
-  e1rm,
-  ema,
+import type {
   ExerciseItem,
   GeneratedPlanResult,
   Goal,
-  nextTargetRate,
   PlannedDay,
-  weeklyRateByDate,
 } from '@pulselife/domain';
-import exercisesSeed from './exercises-seed.json';
 
-const db = SQLite.openDatabaseSync('pulselife.db');
+let exercisesSeedOverride: Array<Record<string, unknown>> | null = null;
+
+export function setExercisesSeedForTest(seed: Array<Record<string, unknown>> | null) {
+  exercisesSeedOverride = seed;
+}
+
+function getExercisesSeed(): Array<Record<string, unknown>> {
+  if (exercisesSeedOverride) return exercisesSeedOverride;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('./exercises-seed.json') as Array<Record<string, unknown>>;
+}
+
+let domainOverride: typeof import('@pulselife/domain') | null = null;
+
+export function setFitnessDomainForTest(mod: typeof import('@pulselife/domain') | null) {
+  domainOverride = mod;
+}
+
+function getDomain(): typeof import('@pulselife/domain') {
+  if (domainOverride) return domainOverride;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('@pulselife/domain');
+}
+
+export interface FitnessDbLike {
+  execSync(sql: string): void;
+  runSync(sql: string, params?: unknown[]): unknown;
+  getFirstSync<T>(sql: string, params?: unknown[]): T | null;
+  getAllSync<T>(sql: string, params?: unknown[]): T[];
+  withTransactionSync(fn: () => void): void;
+}
+
+let dbOverride: FitnessDbLike | null = null;
+let defaultDb: FitnessDbLike | null = null;
 let fitnessSchemaReady = false;
+let exercisesSeeded = false;
+
+export function setFitnessDbForTest(testDb: FitnessDbLike | null) {
+  dbOverride = testDb;
+  fitnessSchemaReady = false;
+  exercisesSeeded = false;
+}
+
+function getDb(): FitnessDbLike {
+  if (dbOverride) return dbOverride;
+  if (!defaultDb) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const SQLite = require('expo-sqlite') as typeof import('expo-sqlite');
+    defaultDb = SQLite.openDatabaseSync('pulselife.db') as unknown as FitnessDbLike;
+  }
+  return defaultDb;
+}
 
 export function ensureFitnessSchema() {
   if (fitnessSchemaReady) return;
+  const db = getDb();
   db.execSync(`
     CREATE TABLE IF NOT EXISTS local_exercises (
       id TEXT PRIMARY KEY NOT NULL,
@@ -24,13 +68,16 @@ export function ensureFitnessSchema() {
       muscle_group TEXT NOT NULL,
       is_compound INTEGER NOT NULL DEFAULT 0,
       equipment TEXT NOT NULL,
-      pattern TEXT
+      pattern TEXT,
+      aliases TEXT,
+      is_custom INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS local_workout_sessions (
       id TEXT PRIMARY KEY NOT NULL,
       started_at TEXT NOT NULL,
       ended_at TEXT,
-      notes TEXT
+      notes TEXT,
+      routine_id TEXT
     );
     CREATE TABLE IF NOT EXISTS local_workout_sets (
       id TEXT PRIMARY KEY NOT NULL,
@@ -61,23 +108,56 @@ export function ensureFitnessSchema() {
       kg REAL NOT NULL,
       note TEXT
     );
+    CREATE TABLE IF NOT EXISTS workout_routines (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workout_routine_exercises (
+      id TEXT PRIMARY KEY NOT NULL,
+      routine_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      exercise_id TEXT NOT NULL,
+      exercise_name TEXT NOT NULL,
+      target_sets INTEGER NOT NULL,
+      rep_min INTEGER NOT NULL,
+      rep_max INTEGER NOT NULL,
+      suggested_weight_kg REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_routine_ex_routine ON workout_routine_exercises(routine_id, position);
   `);
-  // Migration: exercises gained a movement `pattern` (used by the plan generator).
+  // Migration: exercises gained `pattern`, `aliases`, `is_custom`.
   const exCols = db.getAllSync<{ name: string }>(`PRAGMA table_info(local_exercises)`);
   if (!exCols.some((c) => c.name === 'pattern')) {
     db.execSync(`ALTER TABLE local_exercises ADD COLUMN pattern TEXT`);
+  }
+  if (!exCols.some((c) => c.name === 'aliases')) {
+    db.execSync(`ALTER TABLE local_exercises ADD COLUMN aliases TEXT`);
+  }
+  if (!exCols.some((c) => c.name === 'is_custom')) {
+    db.execSync(`ALTER TABLE local_exercises ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0`);
+  }
+  // Migration: sessions gained `routine_id`.
+  const sessCols = db.getAllSync<{ name: string }>(`PRAGMA table_info(local_workout_sessions)`);
+  if (!sessCols.some((c) => c.name === 'routine_id')) {
+    db.execSync(`ALTER TABLE local_workout_sessions ADD COLUMN routine_id TEXT`);
   }
   // Earlier builds injected 14 fake demo weigh-ins (id wt_seed_*) into every install. Remove them.
   db.runSync(`DELETE FROM local_weight_entries WHERE id LIKE 'wt_seed_%'`);
   fitnessSchemaReady = true;
 }
 
-/** Deletes all workout, plan and weight data. Used by "Reset". */
+/** Deletes all workout, plan, routine and weight data. Used by "Reset". */
 export function clearFitnessDataLocal() {
   ensureFitnessSchema();
-  db.execSync(`
+  getDb().execSync(`
     DELETE FROM local_workout_sets;
     DELETE FROM local_workout_sessions;
+    DELETE FROM workout_routine_exercises;
+    DELETE FROM workout_routines;
     DELETE FROM local_plans;
     DELETE FROM local_weight_entries;
   `);
@@ -89,41 +169,107 @@ function makeId(prefix: string): string {
 
 // ── EXERCISES & WORKOUT SESSIONS (M6) ──
 
-let exercisesSeeded = false;
-export function getExercisesLocal(): ExerciseItem[] {
+export interface LocalExerciseItem extends ExerciseItem {
+  aliases?: string[];
+  is_custom?: boolean;
+}
+
+export function getExercisesLocal(): LocalExerciseItem[] {
   ensureFitnessSchema();
   if (!exercisesSeeded) {
     // Upsert the bundled catalog every launch (once per process) so new exercises, renames and pattern
-    // tags in app updates reach existing installs. Logged sets keep their own copy of the exercise name.
-    db.withTransactionSync(() => {
-      for (const ex of exercisesSeed as any[]) {
-        db.runSync(
-          `INSERT INTO local_exercises (id, name, muscle_group, is_compound, equipment, pattern) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, muscle_group = excluded.muscle_group,
-             is_compound = excluded.is_compound, equipment = excluded.equipment, pattern = excluded.pattern`,
-          [ex.id, ex.name, ex.muscle_group, ex.is_compound ? 1 : 0, ex.equipment, ex.pattern ?? null]
+    // tags in app updates reach existing installs. Never overwrite custom_ exercises.
+    getDb().withTransactionSync(() => {
+      for (const ex of getExercisesSeed()) {
+        const id = String(ex.id);
+        if (id.startsWith('custom_')) continue;
+        const aliasesJson = Array.isArray(ex.aliases) ? JSON.stringify(ex.aliases) : '[]';
+        getDb().runSync(
+          `INSERT INTO local_exercises (id, name, muscle_group, is_compound, equipment, pattern, aliases, is_custom)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             muscle_group = excluded.muscle_group,
+             is_compound = excluded.is_compound,
+             equipment = excluded.equipment,
+             pattern = excluded.pattern,
+             aliases = excluded.aliases
+           WHERE local_exercises.id NOT LIKE 'custom_%' AND local_exercises.is_custom = 0`,
+          [
+            id,
+            String(ex.name),
+            String(ex.muscle_group),
+            ex.is_compound ? 1 : 0,
+            String(ex.equipment),
+            ex.pattern ? String(ex.pattern) : null,
+            aliasesJson,
+          ]
         );
       }
     });
     exercisesSeeded = true;
   }
-  const rows = db.getAllSync<{
+  const rows = getDb().getAllSync<{
     id: string;
     name: string;
     muscle_group: string;
     is_compound: number;
     equipment: string;
     pattern: string | null;
-  }>(`SELECT * FROM local_exercises ORDER BY is_compound DESC, name ASC`);
+    aliases: string | null;
+    is_custom: number | null;
+  }>(`SELECT * FROM local_exercises ORDER BY is_custom DESC, is_compound DESC, name ASC`);
 
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    muscle_group: r.muscle_group,
-    is_compound: r.is_compound === 1,
-    equipment: r.equipment,
-    pattern: r.pattern ?? undefined,
-  }));
+  return rows.map((r) => {
+    let aliases: string[] | undefined;
+    if (r.aliases) {
+      try {
+        const parsed = JSON.parse(r.aliases);
+        if (Array.isArray(parsed)) aliases = parsed.filter((x): x is string => typeof x === 'string');
+      } catch {
+        aliases = undefined;
+      }
+    }
+    return {
+      id: r.id,
+      name: r.name,
+      muscle_group: r.muscle_group,
+      is_compound: r.is_compound === 1,
+      equipment: r.equipment,
+      pattern: r.pattern ?? undefined,
+      aliases,
+      is_custom: r.is_custom === 1 || r.id.startsWith('custom_'),
+    };
+  });
+}
+
+export function createCustomExerciseLocal(params: {
+  name: string;
+  muscleGroup: string;
+  equipment: string;
+  pattern?: string;
+}): LocalExerciseItem {
+  ensureFitnessSchema();
+  const name = params.name.trim();
+  if (!name) throw new Error('Exercise name is required');
+  const id = makeId('custom');
+  const muscleGroup = params.muscleGroup.trim().toLowerCase() || 'other';
+  const equipment = params.equipment.trim().toLowerCase() || 'other';
+  getDb().runSync(
+    `INSERT INTO local_exercises (id, name, muscle_group, is_compound, equipment, pattern, aliases, is_custom)
+     VALUES (?, ?, ?, 0, ?, ?, '[]', 1)`,
+    [id, name, muscleGroup, equipment, params.pattern ?? null]
+  );
+  return {
+    id,
+    name,
+    muscle_group: muscleGroup,
+    is_compound: false,
+    equipment,
+    pattern: params.pattern,
+    aliases: [],
+    is_custom: true,
+  };
 }
 
 export interface LocalWorkoutSet {
@@ -144,16 +290,22 @@ export interface LocalWorkoutSession {
   id: string;
   started_at: string;
   ended_at: string | null;
+  routine_id: string | null;
   sets: LocalWorkoutSet[];
 }
 
 export function getActiveSessionLocal(): LocalWorkoutSession | null {
   ensureFitnessSchema();
-  const sess = db.getFirstSync<{ id: string; started_at: string; ended_at: string | null }>(
-    `SELECT id, started_at, ended_at FROM local_workout_sessions WHERE ended_at IS NULL ORDER BY started_at DESC LIMIT 1`
+  const sess = getDb().getFirstSync<{
+    id: string;
+    started_at: string;
+    ended_at: string | null;
+    routine_id: string | null;
+  }>(
+    `SELECT id, started_at, ended_at, routine_id FROM local_workout_sessions WHERE ended_at IS NULL ORDER BY started_at DESC LIMIT 1`
   );
   if (!sess) return null;
-  const sets = db.getAllSync<LocalWorkoutSet>(
+  const sets = getDb().getAllSync<LocalWorkoutSet>(
     `SELECT * FROM local_workout_sets WHERE session_id = ? ORDER BY completed_at ASC`,
     [sess.id]
   );
@@ -161,9 +313,9 @@ export function getActiveSessionLocal(): LocalWorkoutSession | null {
   // (or drop it if nothing was logged) so it cannot swallow tomorrow's workout.
   if (Date.now() - new Date(sess.started_at).getTime() > STALE_SESSION_MS) {
     if (sets.length === 0) {
-      db.runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sess.id]);
+      getDb().runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sess.id]);
     } else {
-      db.runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ?`, [
+      getDb().runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ?`, [
         sets[sets.length - 1].completed_at,
         sess.id,
       ]);
@@ -178,24 +330,24 @@ const STALE_SESSION_MS = 12 * 60 * 60 * 1000;
 /** Deletes one logged set and renumbers the remaining sets of that exercise in the session. */
 export function deleteSetLocal(setId: string): LocalWorkoutSession | null {
   ensureFitnessSchema();
-  const row = db.getFirstSync<{ session_id: string; exercise_id: string }>(
+  const row = getDb().getFirstSync<{ session_id: string; exercise_id: string }>(
     `SELECT session_id, exercise_id FROM local_workout_sets WHERE id = ?`,
     [setId]
   );
   if (!row) return getActiveSessionLocal();
-  db.runSync(`DELETE FROM local_workout_sets WHERE id = ?`, [setId]);
-  const remaining = db.getAllSync<{ id: string }>(
+  getDb().runSync(`DELETE FROM local_workout_sets WHERE id = ?`, [setId]);
+  const remaining = getDb().getAllSync<{ id: string }>(
     `SELECT id FROM local_workout_sets WHERE session_id = ? AND exercise_id = ? ORDER BY completed_at ASC, id ASC`,
     [row.session_id, row.exercise_id]
   );
-  remaining.forEach((r, i) => db.runSync(`UPDATE local_workout_sets SET set_index = ? WHERE id = ?`, [i + 1, r.id]));
+  remaining.forEach((r, i) => getDb().runSync(`UPDATE local_workout_sets SET set_index = ? WHERE id = ?`, [i + 1, r.id]));
   return getActiveSessionLocal();
 }
 
 /** Did the user log a weigh-in on this local date (YYYY-MM-DD)? */
 export function hasWeighInOn(dateStr: string): boolean {
   ensureFitnessSchema();
-  return !!db.getFirstSync(`SELECT 1 AS x FROM local_weight_entries WHERE logged_at = ? LIMIT 1`, [dateStr]);
+  return !!getDb().getFirstSync(`SELECT 1 AS x FROM local_weight_entries WHERE logged_at = ? LIMIT 1`, [dateStr]);
 }
 
 /** Was at least one set logged on this local date? (Local-day range converted to UTC for the ISO timestamps.) */
@@ -204,23 +356,32 @@ export function hasWorkoutOn(dateStr: string): boolean {
   const [y, m, d] = dateStr.split('-').map(Number);
   const start = new Date(y, m - 1, d).toISOString();
   const end = new Date(y, m - 1, d + 1).toISOString();
-  return !!db.getFirstSync(
+  return !!getDb().getFirstSync(
     `SELECT 1 AS x FROM local_workout_sets WHERE completed_at >= ? AND completed_at < ? LIMIT 1`,
     [start, end]
   );
 }
 
-export function startSessionLocal(): LocalWorkoutSession {
+export function startSessionLocal(routineId: string | null = null): LocalWorkoutSession {
   ensureFitnessSchema();
   const existing = getActiveSessionLocal();
-  if (existing) return existing;
+  if (existing) {
+    if (routineId && existing.routine_id !== routineId) {
+      getDb().runSync(`UPDATE local_workout_sessions SET routine_id = ? WHERE id = ?`, [
+        routineId,
+        existing.id,
+      ]);
+      return { ...existing, routine_id: routineId };
+    }
+    return existing;
+  }
   const id = makeId('ws');
   const startedAt = new Date().toISOString();
-  db.runSync(`INSERT INTO local_workout_sessions (id, started_at, ended_at, notes) VALUES (?, ?, NULL, NULL)`, [
-    id,
-    startedAt,
-  ]);
-  return { id, started_at: startedAt, ended_at: null, sets: [] };
+  getDb().runSync(
+    `INSERT INTO local_workout_sessions (id, started_at, ended_at, notes, routine_id) VALUES (?, ?, NULL, NULL, ?)`,
+    [id, startedAt, routineId]
+  );
+  return { id, started_at: startedAt, ended_at: null, routine_id: routineId, sets: [] };
 }
 
 export function logSetLocal(params: {
@@ -233,14 +394,14 @@ export function logSetLocal(params: {
   restS?: number | null;
 }): LocalWorkoutSession {
   ensureFitnessSchema();
-  const countRow = db.getFirstSync<{ cnt: number }>(
+  const countRow = getDb().getFirstSync<{ cnt: number }>(
     `SELECT COUNT(*) AS cnt FROM local_workout_sets WHERE session_id = ? AND exercise_id = ?`,
     [params.sessionId, params.exerciseId]
   );
   const setIndex = Number(countRow?.cnt ?? 0) + 1;
-  const computedE1rm = e1rm(params.weightKg, params.reps);
+  const computedE1rm = getDomain().e1rm(params.weightKg, params.reps);
   const id = makeId('wset');
-  db.runSync(
+  getDb().runSync(
     `INSERT INTO local_workout_sets (id, session_id, exercise_id, exercise_name, set_index, weight_kg, reps, rpe, rest_s, e1rm_kg, completed_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
@@ -266,20 +427,20 @@ export function finishSessionLocal(sessionId: string): {
   durationMin: number;
 } {
   ensureFitnessSchema();
-  const sess = db.getFirstSync<{ started_at: string }>(
+  const sess = getDb().getFirstSync<{ started_at: string }>(
     `SELECT started_at FROM local_workout_sessions WHERE id = ?`,
     [sessionId]
   );
-  const sets = db.getAllSync<LocalWorkoutSet>(
+  const sets = getDb().getAllSync<LocalWorkoutSet>(
     `SELECT * FROM local_workout_sets WHERE session_id = ?`,
     [sessionId]
   );
   const endedAt = new Date().toISOString();
   if (sets.length === 0) {
     // Don't keep empty sessions around: they pollute history and the "next workout" rotation.
-    db.runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sessionId]);
+    getDb().runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sessionId]);
   } else {
-    db.runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, [endedAt, sessionId]);
+    getDb().runSync(`UPDATE local_workout_sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, [endedAt, sessionId]);
   }
 
   const totalVolumeKg = Math.round(sets.reduce((acc, s) => acc + s.weight_kg * s.reps, 0));
@@ -299,7 +460,7 @@ export function getExerciseHistoryLocal(
   history: LocalWorkoutSet[];
 } {
   ensureFitnessSchema();
-  const rows = db.getAllSync<LocalWorkoutSet>(
+  const rows = getDb().getAllSync<LocalWorkoutSet>(
     `SELECT * FROM local_workout_sets WHERE exercise_id = ? ORDER BY completed_at DESC LIMIT 60`,
     [exerciseId]
   );
@@ -331,7 +492,7 @@ export interface LocalPlanRecord extends GeneratedPlanResult {
 
 export function getPlansLocal(defaultGoal: Goal = 'maintain'): LocalPlanRecord[] {
   ensureFitnessSchema();
-  let rows = db.getAllSync<{
+  let rows = getDb().getAllSync<{
     id: string;
     split: string;
     days_per_week: number;
@@ -344,7 +505,7 @@ export function getPlansLocal(defaultGoal: Goal = 'maintain'): LocalPlanRecord[]
 
   if (rows.length === 0) {
     generatePlanLocal({ goal: defaultGoal, days_per_week: 4, experience: 'intermediate' });
-    rows = db.getAllSync(`SELECT * FROM local_plans ORDER BY created_at DESC`);
+    rows = getDb().getAllSync(`SELECT * FROM local_plans ORDER BY created_at DESC`);
   }
 
   return rows.map((r) => ({
@@ -371,7 +532,7 @@ export function getActivePlanLocal(defaultGoal: Goal = 'maintain'): LocalPlanRec
  */
 export function getNextPlanDayLocal(plan: LocalPlanRecord): { index: number; day: PlannedDay | undefined } {
   ensureFitnessSchema();
-  const row = db.getFirstSync<{ cnt: number }>(
+  const row = getDb().getFirstSync<{ cnt: number }>(
     `SELECT COUNT(*) AS cnt FROM local_workout_sessions s
      WHERE s.ended_at IS NOT NULL AND EXISTS (SELECT 1 FROM local_workout_sets w WHERE w.session_id = s.id)`
   );
@@ -387,12 +548,12 @@ export function generatePlanLocal(input: {
 }): LocalPlanRecord {
   ensureFitnessSchema();
   const exercises = getExercisesLocal();
-  const generated = buildDeterministicSplit(input, exercises);
+  const generated = getDomain().buildDeterministicSplit(input, exercises);
   const id = makeId('plan');
   const createdAt = new Date().toISOString();
 
-  db.runSync(`UPDATE local_plans SET is_active = 0`);
-  db.runSync(
+  getDb().runSync(`UPDATE local_plans SET is_active = 0`);
+  getDb().runSync(
     `INSERT INTO local_plans (id, split, days_per_week, goal, days_json, weekly_volume_json, is_active, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
     [
@@ -410,8 +571,8 @@ export function generatePlanLocal(input: {
 
 export function activatePlanLocal(planId: string, defaultGoal: Goal = 'maintain'): LocalPlanRecord[] {
   ensureFitnessSchema();
-  db.runSync(`UPDATE local_plans SET is_active = 0`);
-  db.runSync(`UPDATE local_plans SET is_active = 1 WHERE id = ?`, [planId]);
+  getDb().runSync(`UPDATE local_plans SET is_active = 0`);
+  getDb().runSync(`UPDATE local_plans SET is_active = 1 WHERE id = ?`, [planId]);
   return getPlansLocal(defaultGoal);
 }
 
@@ -457,7 +618,7 @@ const dayNumber = (d: string) => {
  */
 export function getWeightTrendLocal(goal: Goal = 'lose', fallbackKg = 0): LocalWeightTrend {
   ensureFitnessSchema();
-  const rows = db.getAllSync<LocalWeightEntry>(
+  const rows = getDb().getAllSync<LocalWeightEntry>(
     `SELECT * FROM local_weight_entries ORDER BY logged_at ASC, id ASC`
   );
 
@@ -466,7 +627,7 @@ export function getWeightTrendLocal(goal: Goal = 'lose', fallbackKg = 0): LocalW
   for (const r of rows) perDay.set(r.logged_at.slice(0, 10), Number(r.kg));
   const days = [...perDay.keys()].sort();
   const rawSeries = days.map((d) => perDay.get(d) as number);
-  const emaSeries = ema(rawSeries, 0.1);
+  const emaSeries = getDomain().ema(rawSeries, 0.1);
   const bands = emaSeries.map((v) => ({
     low: Math.round((v - 0.4) * 100) / 100,
     high: Math.round((v + 0.4) * 100) / 100,
@@ -477,7 +638,7 @@ export function getWeightTrendLocal(goal: Goal = 'lose', fallbackKg = 0): LocalW
   const currentEma = emaSeries[emaSeries.length - 1] ?? fallbackKg;
   const daysTracked = days.length > 1 ? dayNumber(days[days.length - 1]) - dayNumber(days[0]) : 0;
 
-  const weeklyRateKg = weeklyRateByDate(days.map((d, i) => ({ date: d, value: emaSeries[i] })));
+  const weeklyRateKg = getDomain().weeklyRateByDate(days.map((d, i) => ({ date: d, value: emaSeries[i] })));
   const weeklyRatePct =
     currentWeight > 0 ? Math.round((weeklyRateKg / currentWeight) * 100 * 100) / 100 : 0;
 
@@ -488,7 +649,7 @@ export function getWeightTrendLocal(goal: Goal = 'lose', fallbackKg = 0): LocalW
   const isOffTrack = daysTracked >= 7 && Math.abs(diffPct) > 0.25;
   // "Off track for N weeks" is approximated by how many weeks of data we actually have.
   const weeksOffTrack = isOffTrack ? Math.min(2, Math.floor(daysTracked / 7)) : 0;
-  const adj = nextTargetRate(weeklyRatePct, targetRatePct, weeksOffTrack);
+  const adj = getDomain().nextTargetRate(weeklyRatePct, targetRatePct, weeksOffTrack);
 
   let reason: string;
   if (!hasData) {
@@ -531,14 +692,14 @@ export function logWeightLocal(
   ensureFitnessSchema();
   const kg = Math.round(params.kg * 100) / 100;
   const note = params.note?.trim() || null;
-  const existing = db.getFirstSync<{ id: string }>(
+  const existing = getDb().getFirstSync<{ id: string }>(
     `SELECT id FROM local_weight_entries WHERE logged_at = ? ORDER BY id DESC LIMIT 1`,
     [params.loggedAt]
   );
   if (existing) {
-    db.runSync(`UPDATE local_weight_entries SET kg = ?, note = ? WHERE id = ?`, [kg, note, existing.id]);
+    getDb().runSync(`UPDATE local_weight_entries SET kg = ?, note = ? WHERE id = ?`, [kg, note, existing.id]);
   } else {
-    db.runSync(`INSERT INTO local_weight_entries (id, logged_at, kg, note) VALUES (?, ?, ?, ?)`, [
+    getDb().runSync(`INSERT INTO local_weight_entries (id, logged_at, kg, note) VALUES (?, ?, ?, ?)`, [
       makeId('wt'),
       params.loggedAt,
       kg,
@@ -550,6 +711,233 @@ export function logWeightLocal(
 
 export function deleteWeightLocal(id: string, goal: Goal = 'lose', fallbackKg = 0): LocalWeightTrend {
   ensureFitnessSchema();
-  db.runSync(`DELETE FROM local_weight_entries WHERE id = ?`, [id]);
+  getDb().runSync(`DELETE FROM local_weight_entries WHERE id = ?`, [id]);
   return getWeightTrendLocal(goal, fallbackKg);
+}
+
+// ── WORKOUT ROUTINES (Phase 2) ──
+
+export interface LocalRoutineExercise {
+  id: string;
+  routine_id: string;
+  position: number;
+  exercise_id: string;
+  exercise_name: string;
+  target_sets: number;
+  rep_min: number;
+  rep_max: number;
+  suggested_weight_kg: number;
+}
+
+export interface LocalWorkoutRoutine {
+  id: string;
+  name: string;
+  pinned: boolean;
+  last_used_at: string | null;
+  created_at: string;
+  updated_at: string;
+  exercises: LocalRoutineExercise[];
+}
+
+export interface RoutineExerciseInput {
+  exerciseId: string;
+  exerciseName: string;
+  targetSets: number;
+  repMin: number;
+  repMax: number;
+  suggestedWeightKg: number;
+}
+
+function loadRoutineExercises(routineId: string): LocalRoutineExercise[] {
+  return getDb().getAllSync<LocalRoutineExercise>(
+    `SELECT id, routine_id, position, exercise_id, exercise_name, target_sets, rep_min, rep_max, suggested_weight_kg
+     FROM workout_routine_exercises
+     WHERE routine_id = ?
+     ORDER BY position ASC`,
+    [routineId]
+  );
+}
+
+export function listRoutinesLocal(): LocalWorkoutRoutine[] {
+  ensureFitnessSchema();
+  const rows = getDb().getAllSync<{
+    id: string;
+    name: string;
+    pinned: number;
+    last_used_at: string | null;
+    created_at: string;
+    updated_at: string;
+  }>(
+    `SELECT id, name, pinned, last_used_at, created_at, updated_at
+     FROM workout_routines
+     ORDER BY pinned DESC, COALESCE(last_used_at, updated_at) DESC`
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    pinned: r.pinned === 1,
+    last_used_at: r.last_used_at,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    exercises: loadRoutineExercises(r.id),
+  }));
+}
+
+export function getRoutineLocal(id: string): LocalWorkoutRoutine | null {
+  ensureFitnessSchema();
+  const r = getDb().getFirstSync<{
+    id: string;
+    name: string;
+    pinned: number;
+    last_used_at: string | null;
+    created_at: string;
+    updated_at: string;
+  }>(
+    `SELECT id, name, pinned, last_used_at, created_at, updated_at FROM workout_routines WHERE id = ?`,
+    [id]
+  );
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name,
+    pinned: r.pinned === 1,
+    last_used_at: r.last_used_at,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    exercises: loadRoutineExercises(r.id),
+  };
+}
+
+export function getPinnedRoutineLocal(): LocalWorkoutRoutine | null {
+  ensureFitnessSchema();
+  const r = getDb().getFirstSync<{ id: string }>(
+    `SELECT id FROM workout_routines WHERE pinned = 1 ORDER BY updated_at DESC LIMIT 1`
+  );
+  return r ? getRoutineLocal(r.id) : null;
+}
+
+function replaceRoutineExercises(routineId: string, exercises: RoutineExerciseInput[]) {
+  getDb().runSync(`DELETE FROM workout_routine_exercises WHERE routine_id = ?`, [routineId]);
+  exercises.forEach((ex, idx) => {
+    const repMin = Math.max(1, Math.round(ex.repMin));
+    const repMax = Math.max(repMin, Math.round(ex.repMax));
+    const targetSets = Math.max(1, Math.min(20, Math.round(ex.targetSets)));
+    const weight = Math.max(0, Math.round(ex.suggestedWeightKg * 2) / 2);
+    getDb().runSync(
+      `INSERT INTO workout_routine_exercises
+       (id, routine_id, position, exercise_id, exercise_name, target_sets, rep_min, rep_max, suggested_weight_kg)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        makeId('wre'),
+        routineId,
+        idx,
+        ex.exerciseId,
+        ex.exerciseName,
+        targetSets,
+        repMin,
+        repMax,
+        weight,
+      ]
+    );
+  });
+}
+
+export function createRoutineLocal(params: {
+  name: string;
+  exercises: RoutineExerciseInput[];
+  pinned?: boolean;
+  lastUsedAt?: string | null;
+}): LocalWorkoutRoutine {
+  ensureFitnessSchema();
+  const name = params.name.trim() || 'Workout';
+  const id = makeId('wr');
+  const now = new Date().toISOString();
+  getDb().withTransactionSync(() => {
+    if (params.pinned) {
+      getDb().runSync(`UPDATE workout_routines SET pinned = 0`);
+    }
+    getDb().runSync(
+      `INSERT INTO workout_routines (id, name, pinned, last_used_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, name, params.pinned ? 1 : 0, params.lastUsedAt ?? null, now, now]
+    );
+    replaceRoutineExercises(id, params.exercises);
+  });
+  return getRoutineLocal(id)!;
+}
+
+export function updateRoutineLocal(
+  id: string,
+  patch: { name?: string; exercises?: RoutineExerciseInput[] }
+): LocalWorkoutRoutine | null {
+  ensureFitnessSchema();
+  const existing = getRoutineLocal(id);
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  getDb().withTransactionSync(() => {
+    if (patch.name !== undefined) {
+      const nextName = patch.name.trim() || existing.name;
+      getDb().runSync(`UPDATE workout_routines SET name = ?, updated_at = ? WHERE id = ?`, [
+        nextName,
+        now,
+        id,
+      ]);
+    } else {
+      getDb().runSync(`UPDATE workout_routines SET updated_at = ? WHERE id = ?`, [now, id]);
+    }
+    if (patch.exercises !== undefined) {
+      replaceRoutineExercises(id, patch.exercises);
+    }
+  });
+  return getRoutineLocal(id);
+}
+
+export function renameRoutineLocal(id: string, name: string): LocalWorkoutRoutine | null {
+  return updateRoutineLocal(id, { name });
+}
+
+export function duplicateRoutineLocal(id: string): LocalWorkoutRoutine | null {
+  const src = getRoutineLocal(id);
+  if (!src) return null;
+  return createRoutineLocal({
+    name: `${src.name} (Copy)`,
+    pinned: false,
+    exercises: src.exercises.map((e) => ({
+      exerciseId: e.exercise_id,
+      exerciseName: e.exercise_name,
+      targetSets: e.target_sets,
+      repMin: e.rep_min,
+      repMax: e.rep_max,
+      suggestedWeightKg: e.suggested_weight_kg,
+    })),
+  });
+}
+
+export function deleteRoutineLocal(id: string): void {
+  ensureFitnessSchema();
+  getDb().withTransactionSync(() => {
+    getDb().runSync(`DELETE FROM workout_routine_exercises WHERE routine_id = ?`, [id]);
+    getDb().runSync(`DELETE FROM workout_routines WHERE id = ?`, [id]);
+  });
+}
+
+export function pinRoutineLocal(id: string | null): void {
+  ensureFitnessSchema();
+  getDb().withTransactionSync(() => {
+    getDb().runSync(`UPDATE workout_routines SET pinned = 0`);
+    if (id) {
+      getDb().runSync(`UPDATE workout_routines SET pinned = 1 WHERE id = ?`, [id]);
+    }
+  });
+}
+
+export function startSessionFromRoutineLocal(routineId: string): LocalWorkoutSession {
+  ensureFitnessSchema();
+  const now = new Date().toISOString();
+  getDb().runSync(`UPDATE workout_routines SET last_used_at = ?, updated_at = ? WHERE id = ?`, [
+    now,
+    now,
+    routineId,
+  ]);
+  return startSessionLocal(routineId);
 }

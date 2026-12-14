@@ -5,8 +5,11 @@ import type {
   FocusSessionRecord,
   FocusStatsSummary,
   FocusStatus,
+  FriendWeekSummary,
   InterruptionCause,
   InterruptionRecord,
+  PeakStudyAnalytics,
+  PersonalRecordsSummary,
   StudySubjectRecord,
 } from '@pulselife/domain';
 
@@ -122,6 +125,18 @@ export function ensureFocusSchema() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_focus_sessions_started ON focus_sessions(started_at);
+
+    CREATE TABLE IF NOT EXISTS study_friends (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      week_of TEXT NOT NULL,
+      week_min INTEGER NOT NULL,
+      streak INTEGER NOT NULL,
+      avg_focus_score INTEGER NOT NULL,
+      subjects_json TEXT,
+      raw_code TEXT NOT NULL,
+      imported_at TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS focus_interruptions (
       id TEXT PRIMARY KEY NOT NULL,
@@ -566,6 +581,7 @@ export function clearFocusDataLocal(): void {
     DELETE FROM focus_interruptions;
     DELETE FROM focus_sessions;
     DELETE FROM study_subjects;
+    DELETE FROM study_friends;
   `);
 }
 
@@ -770,4 +786,182 @@ export function getInterruptionCountsLocal(
     if (c > 0) out[sid] = c;
   }
   return out;
+}
+
+// ── Phase 3: Study Analytics & Offline Friends ──
+
+function computeFocusScoresMap(
+  sessions: FocusSessionRecord[],
+  nowMs: number
+): Record<string, number> {
+  const db = getDb();
+  const settings = getFocusSettingsLocal();
+  const { computeFocusScore, computeSessionElapsedSeconds, summarizeInterruptions } = getDomain();
+  const rows = db.getAllSync<InterruptionRow>(
+    `SELECT id, session_id, left_at, returned_at, cause, excused FROM focus_interruptions ORDER BY left_at ASC`
+  );
+  const bySession = new Map<string, InterruptionRecord[]>();
+  for (const r of rows) {
+    const list = bySession.get(r.session_id) ?? [];
+    list.push(mapInterruption(r));
+    bySession.set(r.session_id, list);
+  }
+  const opts = awayOptionsFromSettings(settings);
+  const scores: Record<string, number> = {};
+  for (const s of sessions) {
+    if (s.status !== 'completed') continue;
+    const elapsedS = computeSessionElapsedSeconds(s, nowMs);
+    if (elapsedS <= 0) continue;
+    const list = bySession.get(s.id) ?? [];
+    const summary = summarizeInterruptions(list, opts, nowMs);
+    scores[s.id] = computeFocusScore(elapsedS, summary);
+  }
+  return scores;
+}
+
+export function getPeakStudyAnalyticsLocal(
+  daysWindow: 30 | 90 = 30,
+  referenceDateStr: string = todayDateStr(),
+  nowMs: number = Date.now()
+): PeakStudyAnalytics {
+  ensureFocusSchema();
+  const sessions = listFocusSessionsLocal(2000);
+  return getDomain().computePeakStudyAnalytics(sessions, referenceDateStr, daysWindow, nowMs);
+}
+
+export function getPersonalRecordsLocal(nowMs: number = Date.now()): PersonalRecordsSummary {
+  ensureFocusSchema();
+  const sessions = listFocusSessionsLocal(2000);
+  const subjects = listStudySubjectsLocal(true);
+  const scores = computeFocusScoresMap(sessions, nowMs);
+  return getDomain().computePersonalRecords(sessions, subjects, scores, nowMs);
+}
+
+export function buildMyWeekShareCodeLocal(
+  displayName: string,
+  includeSubjects: boolean = false,
+  referenceDateStr: string = todayDateStr(),
+  nowMs: number = Date.now()
+): string {
+  ensureFocusSchema();
+  const { encodeFriendShareCode, localDateKeyFromTimestamp } = getDomain();
+  const stats = getFocusStatsLocal(referenceDateStr, nowMs);
+  const sessions = listFocusSessionsLocal(500);
+  const scores = computeFocusScoresMap(sessions, nowMs);
+
+  const [ry, rm, rd] = referenceDateStr.split('-').map(Number);
+  const weekCutoffMs = new Date(ry, rm - 1, rd - 6).getTime();
+  const weekScores: number[] = [];
+  for (const s of sessions) {
+    if (s.status !== 'completed') continue;
+    const key = localDateKeyFromTimestamp(s.started_at);
+    const [sy, sm, sd] = key.split('-').map(Number);
+    if (new Date(sy, sm - 1, sd).getTime() >= weekCutoffMs && scores[s.id] !== undefined) {
+      weekScores.push(scores[s.id]);
+    }
+  }
+  const avgFocusScore =
+    weekScores.length > 0
+      ? Math.round(weekScores.reduce((a, b) => a + b, 0) / weekScores.length)
+      : stats.weekMin > 0
+        ? 100
+        : 0;
+
+  const subjects = includeSubjects
+    ? stats.bySubject
+        .filter((s) => s.subjectId !== null && s.weekMin > 0)
+        .slice(0, 8)
+        .map((s) => s.name)
+    : undefined;
+
+  return encodeFriendShareCode({
+    name: displayName,
+    weekOf: referenceDateStr,
+    weekMin: stats.weekMin,
+    streak: stats.currentStreak,
+    avgFocusScore,
+    subjects,
+  });
+}
+
+export interface StudyFriendRecord extends FriendWeekSummary {
+  id: string;
+  importedAt: string;
+}
+
+interface FriendRow {
+  id: string;
+  name: string;
+  week_of: string;
+  week_min: number;
+  streak: number;
+  avg_focus_score: number;
+  subjects_json: string | null;
+  raw_code: string;
+  imported_at: string;
+}
+
+function mapFriendRow(r: FriendRow): StudyFriendRecord {
+  let subjects: string[] | undefined;
+  if (r.subjects_json) {
+    try {
+      const parsed = JSON.parse(r.subjects_json);
+      if (Array.isArray(parsed)) {
+        subjects = parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      subjects = undefined;
+    }
+  }
+  return {
+    id: r.id,
+    v: 1,
+    name: r.name,
+    weekOf: r.week_of,
+    weekMin: r.week_min,
+    streak: r.streak,
+    avgFocusScore: r.avg_focus_score,
+    subjects,
+    importedAt: r.imported_at,
+  };
+}
+
+export function importFriendShareCodeLocal(rawCode: string): StudyFriendRecord {
+  ensureFocusSchema();
+  const parsed = getDomain().parseFriendShareCode(rawCode);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+  const d = parsed.data;
+  const db = getDb();
+  const id = `fr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const importedAt = new Date().toISOString();
+  const subjectsJson = d.subjects && d.subjects.length > 0 ? JSON.stringify(d.subjects) : null;
+  db.runSync(
+    `INSERT INTO study_friends (id, name, week_of, week_min, streak, avg_focus_score, subjects_json, raw_code, imported_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, d.name, d.weekOf, d.weekMin, d.streak, d.avgFocusScore, subjectsJson, rawCode.trim(), importedAt]
+  );
+  return {
+    id,
+    ...d,
+    importedAt,
+  };
+}
+
+export function listFriendsLocal(): StudyFriendRecord[] {
+  ensureFocusSchema();
+  const db = getDb();
+  const rows = db.getAllSync<FriendRow>(
+    `SELECT id, name, week_of, week_min, streak, avg_focus_score, subjects_json, raw_code, imported_at
+     FROM study_friends
+     ORDER BY week_min DESC, imported_at DESC`
+  );
+  return rows.map(mapFriendRow);
+}
+
+export function deleteFriendLocal(id: string): void {
+  ensureFocusSchema();
+  const db = getDb();
+  db.runSync(`DELETE FROM study_friends WHERE id = ?`, [id]);
 }

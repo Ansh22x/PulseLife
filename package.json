@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @pulselife/web dev",
     "build": "pnpm --filter @pulselife/web build",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "adb:install": "powershell -ExecutionPolicy Bypass -File scripts/adb-install.ps1"
   }
 }

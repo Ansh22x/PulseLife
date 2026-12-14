@@ -228,11 +228,11 @@ export function ensureFoodV2UserSchema() {
     );
   `);
 
-  // Default: enable US/Western pack out of the box; others selectable at onboarding/settings
+  // Default: enable South Asian & US/Western packs out of the box; others selectable at onboarding/settings
   for (const meta of REGION_PACK_META) {
     db.runSync(
       `INSERT OR IGNORE INTO food_packs_enabled (pack_id, enabled) VALUES (?, ?)`,
-      [meta.id, meta.id === 'us_western' ? 1 : 0]
+      [meta.id, meta.id === 'us_western' || meta.id === 'south_asian' ? 1 : 0]
     );
   }
   userV2Initialized = true;
@@ -397,7 +397,33 @@ function levenshtein1(a: string, b: string): boolean {
   return diffs + (a.length - i) + (b.length - j) <= 1;
 }
 
-export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesWordPrefix(haystack: string, token: string): boolean {
+  const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(token)}`, 'i');
+  return re.test(haystack);
+}
+
+function scoreFoodMatch(item: FoodV2Item, tokens: string[]): number {
+  if (tokens.length === 0) return 1;
+  const name = item.name.toLowerCase();
+  const aliases = (item.aliases || '').toLowerCase();
+  let score = 0;
+  for (const t of tokens) {
+    const exactWordRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(t)}(?:$|[^a-z0-9])`, 'i');
+    const prefixRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(t)}`, 'i');
+    if (exactWordRe.test(aliases)) score += 6;
+    else if (prefixRe.test(aliases)) score += 4;
+    if (exactWordRe.test(name)) score += 5;
+    else if (prefixRe.test(name)) score += 3;
+  }
+  if (item.source === 'custom') score += 2;
+  return score;
+}
+
+export function searchFoodsV2Local(query: string, limit = 40, categoryFilter?: string): FoodV2Item[] {
   ensureFoodV2UserSchema();
   const q = query.trim().toLowerCase();
   const tokens = q.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
@@ -427,7 +453,7 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
 
     for (const r of localRows) {
       const hay = `${r.name} ${r.brand}`.toLowerCase();
-      if (tokens.length === 0 || tokens.every((t) => hay.includes(t))) {
+      if (tokens.length === 0 || tokens.every((t) => matchesWordPrefix(hay, t))) {
         seenIds.add(r.id);
         results.push({
           ...r,
@@ -443,7 +469,7 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
     // ignore if local_foods not created yet in isolated unit test
   }
 
-  // 2. Food Library v2 (FTS5 first, then indexed LIKE + typo tolerance fallback)
+  // 2. Food Library v2 (FTS5 prefix first, then indexed LIKE + word-boundary filter + typo tolerance)
   if (libDb) {
     const placeholders = enabledPacks.map(() => '?').join(', ');
     let libRows: FoodV2Item[] = [];
@@ -456,7 +482,7 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
            JOIN foods_fts fts ON f.id = fts.id
            WHERE foods_fts MATCH ? AND f.pack_id IN (${placeholders})
            LIMIT ?`,
-          [ftsQuery, ...enabledPacks, limit]
+          [ftsQuery, ...enabledPacks, limit * 3]
         );
         ftsAvailable = true;
       } catch {
@@ -473,12 +499,17 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
       } else {
         const likeClauses = tokens.map(() => `(LOWER(name) LIKE ? OR LOWER(aliases) LIKE ?)`).join(' AND ');
         const likeParams = tokens.flatMap((t) => [`%${t}%`, `%${t}%`]);
-        libRows = libDb.getAllSync<FoodV2Item>(
+        const rawRows = libDb.getAllSync<FoodV2Item>(
           `SELECT * FROM foods WHERE pack_id IN (${placeholders}) AND ${likeClauses} LIMIT ?`,
-          [...enabledPacks, ...likeParams, limit]
+          [...enabledPacks, ...likeParams, limit * 4]
         );
+        // Word-boundary / prefix filter: never match "roti" inside "rotisserie".
+        libRows = rawRows.filter((c) => {
+          const hay = `${c.name} ${c.aliases}`;
+          return tokens.every((t) => matchesWordPrefix(hay, t));
+        });
 
-        // Typo-tolerant fallback if exact substring returned < 5 results
+        // Typo-tolerant fallback if word-boundary match returned < 5 results
         if (libRows.length < 5 && tokens[0].length >= 4) {
           const candidates = libDb.getAllSync<FoodV2Item>(
             `SELECT * FROM foods WHERE pack_id IN (${placeholders}) AND LOWER(name) LIKE ? LIMIT 120`,
@@ -487,7 +518,7 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
           for (const c of candidates) {
             const words = `${c.name} ${c.aliases}`.toLowerCase().split(/[^a-z0-9]+/);
             const matched = tokens.every((t) =>
-              words.some((w) => w.includes(t) || levenshtein1(t, w))
+              words.some((w) => matchesWordPrefix(w, t) || levenshtein1(t, w))
             );
             if (matched && !libRows.some((x) => x.id === c.id)) {
               libRows.push(c);
@@ -506,7 +537,17 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
     }
   }
 
-  return applyDecorations(results.slice(0, limit), overrides, favs);
+  const filtered =
+    categoryFilter && categoryFilter !== 'All'
+      ? results.filter((r) => r.category.toLowerCase() === categoryFilter.toLowerCase())
+      : results;
+
+  const ranked =
+    tokens.length > 0
+      ? filtered.sort((a, b) => scoreFoodMatch(b, tokens) - scoreFoodMatch(a, tokens))
+      : filtered;
+
+  return applyDecorations(ranked.slice(0, limit), overrides, favs);
 }
 
 export function getFoodByIdV2Local(foodId: string): FoodV2Item | null {

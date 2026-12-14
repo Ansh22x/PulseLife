@@ -94,3 +94,50 @@
 - [ ] Receive a call during a session -> *Excuse* removes it from the count.
 - [ ] Kill the app while away, relaunch -> recovered-session banner; the absence is closed as unknown.
 - [ ] iOS: only silences PulseLife's reminders; the *Left the app* counter works but cannot separate a locked screen. The Swift module has no podspec, so verify on a Mac that it links (otherwise `nativeAvailable` is false on iOS).
+
+---
+
+## 7. v2 Upgrades (Food Audit, Indian Diet, Search-First Workout, Study Analytics, App Blocking)
+
+### What Was Built
+- **Phase 0 & 1 — Food Data Pipeline Fix + Indian Foods & Dishes (`scripts/build-food-db.mjs`, `scripts/food-data/curated-dishes.mjs`, `indian-foods.mjs`, `indian-dishes.mjs`, `docs/FOOD-DATA.md`):**
+  - Eliminated naive substring ingredient resolution and suffix padding; every dish ingredient resolves by explicit ID/exact name with a deny-list guard and plausibility gate (`2,475` foods, `206` distinct dishes, `0.96 MB`).
+  - Word-boundary / prefix alias search in `sqlite-food-v2.ts` prevents `"roti"` -> rotisserie or `"dahi"` -> candy coating; diary entries store their own macro snapshot so history is never altered by seed updates.
+  - Added Indian staples, dals, rotis/parathas, paneer, soya chunks, fish/meat, snacks, quick category filter chips in `nutrition.tsx`, and Hindi/Hinglish household measures in `analyzeMealTextOffline`.
+- **Phase 2 — Search-First Workout Logging + My Routines (`packages/domain/src/workout.ts`, `apps/mobile/lib/exercises-seed.json`, `sqlite-fitness.ts`, `workout.tsx`, `index.tsx`):**
+  - Removed `"Up next"` and all exercise auto-selection; Active Session is search-first with muscle chips, last-session prefill, and `"Add custom exercise"` (`custom_` IDs preserved across catalog upserts).
+  - Expanded bundled catalog to **157 exercises** with movement-pattern tags and aliases (`bench`, `ohp`, `rdl`, `lat pulldown`).
+  - Added `workout_routines` & `workout_routine_exercises`, `"Session saved"` -> `"Save as routine"` / `"Update routine"` (`deriveRoutineFromSession`), `"My Routines"` management, and pinned routine on Today (`"Log a workout"` fallback).
+- **Phase 3 — Study Analytics, Personal Records & Offline Friends (`packages/domain/src/study-analytics.ts`, `study-share.ts`, `sqlite-focus.ts`, `focus.tsx`, `docs/LEADERBOARD-BACKEND.md`):**
+  - Local hour-of-day splitting across midnight/DST, 30d/90d toggle, 24h bar chart, 7×24 weekday×hour heatmap, Best Hour / Best Weekday / Golden Window, and 7-active-day minimum threshold.
+  - Personal Records (Longest Session, Best Day, Best Week, Longest Streak, Best Focus Score, Most-Studied Subject).
+  - Offline `PLW1:` share codes & QR scan (`expo-camera`) with strict validation and explicit **"Self-reported — cannot be verified"** copy; documented future server requirements in `docs/LEADERBOARD-BACKEND.md`.
+- **Phase 4 — App Blocking (`modules/pulselife-appblock`, `packages/domain/src/app-block.ts`, `sqlite-appblock.ts`, `app-blocker.ts`, `app/blocked.tsx`, `focus.tsx`, `docs/APP-BLOCKING.md`):**
+  - Event-driven Android `AccessibilityService` (`TYPE_WINDOW_STATE_CHANGED`, no polling) behind a swappable `AppBlockerBackend` interface.
+  - Never-block safety list (PulseLife, SystemUI, Settings, default launcher, default dialer/in-call UI, emergency), `<queries>` for `MAIN`+`LAUNCHER` (no `QUERY_ALL_PACKAGES`), Prominent Disclosure before Accessibility Settings, Android 13+ restricted-settings help, mid-session disable warning, 30s-delayed Emergency Access (5m, 1 app, recorded as distraction), and separate blocked-attempt counters.
+  - iOS Family Controls (`ManagedSettings`) gated behind `PULSELIFE_IOS_FAMILY_CONTROLS` (off by default); UI honestly reports unavailability without Apple's entitlement.
+
+### Additional Permissions & Data Sources
+- **Android `BIND_ACCESSIBILITY_SERVICE` (`PulseLifeAppBlockService`):** Optional; requires Prominent Disclosure + Play Console Permissions Declaration Form for Play distribution. Alternative `UsageStatsManager` + overlay documented in `docs/APP-BLOCKING.md`.
+- **Android `<queries>` (`MAIN` + `LAUNCHER`):** Narrower than `QUERY_ALL_PACKAGES` to list installed launchable apps.
+- **Food Sources:** USDA FoodData Central (CC0 1.0 Public Domain); see `docs/FOOD-DATA.md` for IFCT 2017 licensing notes and recipe assumptions.
+
+### Manual Device Checklists (Phases 0–4)
+- **Routines & Search-First Workout:**
+  - [ ] Open Workout tab -> confirm no exercise is auto-selected and `"Search an exercise to start"` is shown.
+  - [ ] Search `"ohp"`, `"rdl"`, `"bench"` -> verify alias matches; search a nonsense name -> tap **Add custom exercise** -> verify `custom_` exercise persists across app relaunch.
+  - [ ] Log sets, finish session -> verify **"Session saved"** sheet offers **Save routine** with `"<Muscle> day"` default -> save -> pin routine -> verify Today tab shows pinned routine.
+  - [ ] Start a routine, log sets, finish -> verify **Update routine** option appears; delete a routine -> verify past workout history is intact.
+- **Study Analytics & Friends:**
+  - [ ] With `< 7` active days, verify Peak Study Hours shows `"Need 7 days of data"`; with `>= 7` days, verify 30d/90d toggle, 24h chart, 7×24 heatmap, and Golden Window.
+  - [ ] Tap **Share my week** (test opt-in subjects switch on/off) -> scan or paste `PLW1:` code in **Add friend** -> verify leaderboard ranks `"You"` + friend and shows **"Self-reported — cannot be verified"**.
+- **App Blocker (Android Development Build):**
+  - [ ] Tap **Enable App Blocker** -> verify Prominent Disclosure modal appears before Accessibility Settings (and test Android 13+ "Allow restricted settings" link on sideloaded APK).
+  - [ ] Select presets (e.g. YouTube, Instagram); select WhatsApp/Telegram and verify calling-screen warning appears.
+  - [ ] Start a session -> open a blocked app -> verify redirect to Home + full-screen `Blocked` screen (`pulselife://blocked`) -> tap **Back to focus** -> verify blocked attempt count incremented.
+  - [ ] Test **Emergency access (30s wait)** -> verify 30s countdown, 5-minute allow for that app, and distraction recorded.
+  - [ ] Disable AccessibilityService in Android Settings mid-session -> return to PulseLife -> verify loud warning banner appears.
+  - [ ] Receive an incoming phone call while blocking is active -> verify dialer/in-call UI is never blocked.
+- **Food Search & Indian Dishes:**
+  - [ ] Search `"roti"`, `"dal"`, `"dahi"`, `"chawal"`, `"paneer"`, `"soya"` -> verify no rotisserie chicken or candy-coating pollution at the top.
+  - [ ] Tap quick filter chips (`Dal`, `Rice`, `Roti/Bread`, `Paneer`, `Chicken`, `Egg`, `Fish & Seafood`, `Veg Sabzi`, `Snacks`) and log `"2 roti, 1 katori dal, 1 plate chicken biryani"` via meal-text parser.

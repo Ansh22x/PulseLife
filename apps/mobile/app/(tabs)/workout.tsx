@@ -16,22 +16,38 @@ import * as Haptics from 'expo-haptics';
 import SegmentedControl from '@react-native-segmented-control/segmented-control';
 import { BottomSheetBackdrop, BottomSheetModal, BottomSheetView } from '@gorhom/bottom-sheet';
 import { colors, radii } from '@pulselife/ui-tokens';
-import { calculatePlates, e1rm, ExerciseItem } from '@pulselife/domain';
+import {
+  calculatePlates,
+  DerivedRoutine,
+  deriveRoutineFromSession,
+  e1rm,
+  searchExercises,
+} from '@pulselife/domain';
 import {
   activatePlanLocal,
+  createCustomExerciseLocal,
+  createRoutineLocal,
+  deleteRoutineLocal,
   deleteSetLocal,
+  duplicateRoutineLocal,
   finishSessionLocal,
   generatePlanLocal,
   getActivePlanLocal,
   getActiveSessionLocal,
   getExerciseHistoryLocal,
   getExercisesLocal,
-  getNextPlanDayLocal,
   getPlansLocal,
+  listRoutinesLocal,
+  LocalExerciseItem,
   LocalPlanRecord,
+  LocalWorkoutRoutine,
   LocalWorkoutSession,
   logSetLocal,
+  pinRoutineLocal,
+  RoutineExerciseInput,
+  startSessionFromRoutineLocal,
   startSessionLocal,
+  updateRoutineLocal,
 } from '../../lib/sqlite-fitness';
 import { cancelScheduledNotification, scheduleRestTimerNotification } from '../../lib/notifications';
 import { useProfile } from '../../lib/profile-context';
@@ -51,16 +67,29 @@ export default function WorkoutScreen() {
   const profileGoal = profile?.goal ?? 'maintain';
   const [subTabIndex, setSubTabIndex] = useState(0);
 
-  // ── M6 Active Session State ──
-  const [exercises] = useState<ExerciseItem[]>(() => getExercisesLocal());
+  // ── M6 Active Session State (Search-first: never auto-select) ──
+  const [exercises, setExercises] = useState<LocalExerciseItem[]>(() => getExercisesLocal());
   const [muscleFilter, setMuscleFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedExercise, setSelectedExercise] = useState<ExerciseItem>(
-    () => getExercisesLocal()[0]
-  );
+  const [selectedExercise, setSelectedExercise] = useState<LocalExerciseItem | null>(null);
   const [activeSession, setActiveSession] = useState<LocalWorkoutSession | null>(() =>
     getActiveSessionLocal()
   );
+  const [routines, setRoutines] = useState<LocalWorkoutRoutine[]>(() => listRoutinesLocal());
+
+  // Custom Exercise Modal
+  const [customExModalOpen, setCustomExModalOpen] = useState(false);
+  const [customExName, setCustomExName] = useState('');
+  const [customExMuscle, setCustomExMuscle] = useState('chest');
+  const [customExEquip, setCustomExEquip] = useState('dumbbell');
+
+  // Routine Picker & Editor Modals
+  const [routinePickerOpen, setRoutinePickerOpen] = useState(false);
+  const [routineEditorOpen, setRoutineEditorOpen] = useState(false);
+  const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
+  const [routineDraftName, setRoutineDraftName] = useState('');
+  const [routineDraftExercises, setRoutineDraftExercises] = useState<RoutineExerciseInput[]>([]);
+  const [routineExSearch, setRoutineExSearch] = useState('');
 
   const [weightStr, setWeightStr] = useState('80');
   const [repsStr, setRepsStr] = useState('8');
@@ -101,7 +130,10 @@ export default function WorkoutScreen() {
     totalVolumeKg: number;
     completedSets: number;
     durationMin: number;
+    derived: DerivedRoutine;
+    sourceRoutineId: string | null;
   } | null>(null);
+  const [routineSaveName, setRoutineSaveName] = useState('');
 
   // Plate Calculator Bottom Sheet
   const plateSheetRef = useRef<BottomSheetModal>(null);
@@ -116,7 +148,9 @@ export default function WorkoutScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      setExercises(getExercisesLocal());
       setActiveSession(getActiveSessionLocal());
+      setRoutines(listRoutinesLocal());
       setPlans(getPlansLocal(profileGoal));
       setActivePlan(getActivePlanLocal(profileGoal));
     }, [profileGoal])
@@ -145,18 +179,17 @@ export default function WorkoutScreen() {
     return () => clearInterval(id);
   }, [timerRunning]);
 
-  const filteredExercises = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    return exercises.filter((ex) => {
-      const mMatch = muscleFilter === 'all' || ex.muscle_group.toLowerCase() === muscleFilter;
-      const qMatch = !q || ex.name.toLowerCase().includes(q) || ex.equipment.toLowerCase().includes(q);
-      return mMatch && qMatch;
-    });
-  }, [exercises, muscleFilter, searchTerm]);
+  const filteredExercises = useMemo(
+    () => searchExercises(exercises, searchTerm, muscleFilter),
+    [exercises, muscleFilter, searchTerm]
+  );
 
   const exerciseHistory = useMemo(
-    () => getExerciseHistoryLocal(selectedExercise.id, activeSession?.id),
-    [selectedExercise.id, activeSession?.id, activeSession?.sets.length]
+    () =>
+      selectedExercise
+        ? getExerciseHistoryLocal(selectedExercise.id, activeSession?.id)
+        : { ghostSets: [], bestE1rmKg: 0, history: [] },
+    [selectedExercise, activeSession?.id, activeSession?.sets.length]
   );
 
   const liveE1rm = useMemo(() => {
@@ -170,29 +203,67 @@ export default function WorkoutScreen() {
     return calculatePlates(target, plateBarKg);
   }, [weightStr, plateBarKg]);
 
+  const activeRoutine = useMemo(() => {
+    if (!activeSession?.routine_id) return null;
+    return routines.find((r) => r.id === activeSession.routine_id) ?? null;
+  }, [activeSession?.routine_id, routines]);
+
   const handleStartSession = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setActiveSession(startSessionLocal());
   };
 
+  const handleStartRoutine = (routine: LocalWorkoutRoutine) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const sess = startSessionFromRoutineLocal(routine.id);
+    setActiveSession(sess);
+    setRoutines(listRoutinesLocal());
+    if (routine.exercises[0]) {
+      const first = routine.exercises[0];
+      const found = exercises.find((e) => e.id === first.exercise_id);
+      if (found) {
+        selectExercise(found, first.rep_min, first.suggested_weight_kg);
+      }
+    }
+    setRoutinePickerOpen(false);
+    setSubTabIndex(0);
+  };
+
   const handleFinishSession = () => {
     if (!activeSession) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    const setsSnapshot = [...activeSession.sets];
+    const sourceRoutineId = activeSession.routine_id;
     const summary = finishSessionLocal(activeSession.id);
     setActiveSession(null);
     stopRestTimer(true);
-    setSummaryModal(summary);
+    if (summary.completedSets > 0) {
+      const muscleMap: Record<string, string> = {};
+      for (const ex of exercises) muscleMap[ex.id] = ex.muscle_group;
+      const derived = deriveRoutineFromSession(setsSnapshot, muscleMap);
+      setRoutineSaveName(derived.defaultName);
+      setSummaryModal({ ...summary, derived, sourceRoutineId });
+    }
   };
 
-  /** Select an exercise; pre-fill weight/reps from the last session (or the plan's rep target). */
-  const selectExercise = (ex: ExerciseItem, plannedReps?: number) => {
+  /** Select an exercise; pre-fill weight/reps from the last session (or routine target). */
+  const selectExercise = (
+    ex: LocalExerciseItem,
+    plannedReps?: number,
+    suggestedWeightKg?: number
+  ) => {
     setSelectedExercise(ex);
     const last = getExerciseHistoryLocal(ex.id, activeSession?.id).ghostSets[0];
     if (last) {
       setWeightStr(String(last.weight_kg));
       setRepsStr(String(plannedReps ?? last.reps));
-    } else if (plannedReps) {
-      setRepsStr(String(plannedReps));
+    } else {
+      if (suggestedWeightKg && suggestedWeightKg > 0) {
+        setWeightStr(String(suggestedWeightKg));
+      }
+      if (plannedReps) {
+        setRepsStr(String(plannedReps));
+      }
     }
   };
 
@@ -201,10 +272,11 @@ export default function WorkoutScreen() {
     setActiveSession(deleteSetLocal(setId));
   };
 
-  // Next day of the active plan (rotates by completed sessions) and its sets-done progress.
-  const nextPlanDay = useMemo(() => getNextPlanDayLocal(activePlan), [activePlan, activeSession]);
-
   const handleLogSet = () => {
+    if (!selectedExercise) {
+      Alert.alert('Select Exercise', 'Search and pick an exercise before logging a set.');
+      return;
+    }
     const w = Number(weightStr.replace(',', '.'));
     const r = Number(repsStr);
     if (!Number.isFinite(w) || w <= 0 || !Number.isInteger(r) || r <= 0) {
@@ -249,8 +321,11 @@ export default function WorkoutScreen() {
   };
 
   const currentSetsForSelected = useMemo(
-    () => (activeSession?.sets ?? []).filter((s) => s.exercise_id === selectedExercise.id),
-    [activeSession, selectedExercise.id]
+    () =>
+      selectedExercise
+        ? (activeSession?.sets ?? []).filter((s) => s.exercise_id === selectedExercise.id)
+        : [],
+    [activeSession, selectedExercise]
   );
 
   return (
@@ -273,7 +348,7 @@ export default function WorkoutScreen() {
             {/* Session Banner */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={styles.kicker}>{activeSession ? 'LIVE SESSION' : 'READY TO TRAIN'}</Text>
                   <Text style={styles.cardTitle}>
                     {activeSession
@@ -281,49 +356,67 @@ export default function WorkoutScreen() {
                       : 'Start Workout Session'}
                   </Text>
                 </View>
-                {activeSession ? (
-                  <Pressable onPress={handleFinishSession} style={styles.finishBtn}>
-                    <Text style={styles.primaryPillText}>Finish</Text>
-                  </Pressable>
-                ) : (
-                  <Pressable onPress={handleStartSession} style={styles.primaryPill}>
-                    <Ionicons name="play" size={14} color={colors.surface} />
-                    <Text style={styles.primaryPillText}>Start</Text>
-                  </Pressable>
-                )}
+                <View style={styles.rowGap}>
+                  {routines.length > 0 && (
+                    <Pressable
+                      onPress={() => setRoutinePickerOpen(true)}
+                      style={styles.secondaryPill}
+                    >
+                      <Text style={styles.secondaryPillText}>Start from routine</Text>
+                    </Pressable>
+                  )}
+                  {activeSession ? (
+                    <Pressable onPress={handleFinishSession} style={styles.finishBtn}>
+                      <Text style={styles.primaryPillText}>Finish</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable onPress={handleStartSession} style={styles.primaryPill}>
+                      <Ionicons name="play" size={14} color={colors.surface} />
+                      <Text style={styles.primaryPillText}>Start</Text>
+                    </Pressable>
+                  )}
+                </View>
               </View>
             </View>
 
-            {/* Today's planned workout (next day of the active plan) */}
-            {nextPlanDay.day && (
+            {/* Queued exercises when started from a routine */}
+            {activeRoutine && (
               <View style={styles.card}>
-                <Text style={styles.kicker}>
-                  UP NEXT · DAY {nextPlanDay.index + 1} OF {activePlan.days.length}
-                </Text>
-                <Text style={styles.cardTitle}>{nextPlanDay.day.label}</Text>
+                <Text style={styles.kicker}>ROUTINE QUEUE · {activeRoutine.name.toUpperCase()}</Text>
                 <View style={{ gap: 6 }}>
-                  {nextPlanDay.day.exercises.map((pe, idx) => {
-                    const done = (activeSession?.sets ?? []).filter((x) => x.exercise_id === pe.exercise_id).length;
-                    const complete = done >= pe.target_sets;
+                  {activeRoutine.exercises.map((re, idx) => {
+                    const done = (activeSession?.sets ?? []).filter(
+                      (x) => x.exercise_id === re.exercise_id
+                    ).length;
+                    const complete = done >= re.target_sets;
                     return (
                       <Pressable
-                        key={`${pe.exercise_id}_${idx}`}
+                        key={`${re.id}_${idx}`}
                         onPress={() => {
                           Haptics.selectionAsync().catch(() => {});
-                          const found = exercises.find((item) => item.id === pe.exercise_id);
-                          if (found) selectExercise(found, pe.rep_low);
+                          const found = exercises.find((item) => item.id === re.exercise_id) ?? {
+                            id: re.exercise_id,
+                            name: re.exercise_name,
+                            muscle_group: 'other',
+                            is_compound: false,
+                            equipment: 'other',
+                          };
+                          selectExercise(found, re.rep_min, re.suggested_weight_kg);
                         }}
                         style={[
                           styles.exerciseRow,
-                          selectedExercise.id === pe.exercise_id && styles.exerciseRowActive,
+                          selectedExercise?.id === re.exercise_id && styles.exerciseRowActive,
                         ]}
                       >
                         <View style={{ flex: 1 }}>
                           <Text style={styles.exerciseName}>
-                            {idx + 1}. {pe.name}
+                            {idx + 1}. {re.exercise_name}
                           </Text>
                           <Text style={styles.exerciseMeta}>
-                            {pe.target_sets} × {pe.rep_low}-{pe.rep_high} · {done}/{pe.target_sets} sets done
+                            {re.target_sets} × {re.rep_min}
+                            {re.rep_max !== re.rep_min ? `-${re.rep_max}` : ''} reps
+                            {re.suggested_weight_kg > 0 ? ` · ${re.suggested_weight_kg} kg` : ''} ·{' '}
+                            {done}/{re.target_sets} done
                           </Text>
                         </View>
                         <Ionicons
@@ -335,11 +428,83 @@ export default function WorkoutScreen() {
                     );
                   })}
                 </View>
-                {!activeSession && (
-                  <Text style={styles.exerciseMeta}>Tap Start above, then tap an exercise to log it.</Text>
-                )}
               </View>
             )}
+
+            {/* Search-First Exercise Picker */}
+            <View style={styles.card}>
+              <Text style={styles.kicker}>SEARCH EXERCISES</Text>
+              <TextInput
+                value={searchTerm}
+                onChangeText={setSearchTerm}
+                placeholder="Search (e.g. bench, ohp, rdl, lat pulldown)..."
+                style={styles.input}
+                autoCorrect={false}
+              />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={styles.rowGap}>
+                  {MUSCLES.map((m) => (
+                    <Pressable
+                      key={m}
+                      onPress={() => setMuscleFilter(m)}
+                      style={[styles.filterPill, muscleFilter === m && styles.presetBtnActive]}
+                    >
+                      <Text style={[styles.presetText, muscleFilter === m && styles.presetTextActive]}>
+                        {m.toUpperCase()}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </ScrollView>
+              <View style={{ gap: 6 }}>
+                {filteredExercises.length === 0 ? (
+                  <View style={{ gap: 8, paddingVertical: 8 }}>
+                    <Text style={styles.exerciseMeta}>
+                      No exercises matched "{searchTerm.trim()}".
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        setCustomExName(searchTerm.trim());
+                        setCustomExMuscle(muscleFilter === 'all' ? 'chest' : muscleFilter);
+                        setCustomExEquip('dumbbell');
+                        setCustomExModalOpen(true);
+                      }}
+                      style={styles.primaryPill}
+                    >
+                      <Ionicons name="add" size={16} color={colors.surface} />
+                      <Text style={styles.primaryPillText}>Add custom exercise</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  filteredExercises.slice(0, searchTerm.trim() ? 30 : 12).map((ex) => (
+                    <Pressable
+                      key={ex.id}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        selectExercise(ex);
+                      }}
+                      style={[
+                        styles.exerciseRow,
+                        selectedExercise?.id === ex.id && styles.exerciseRowActive,
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.exerciseName}>
+                          {ex.name}
+                          {ex.is_custom ? ' (Custom)' : ''}
+                        </Text>
+                        <Text style={styles.exerciseMeta}>
+                          {ex.muscle_group} · {ex.equipment} {ex.is_compound ? '· Compound' : ''}
+                        </Text>
+                      </View>
+                      {selectedExercise?.id === ex.id && (
+                        <Ionicons name="checkmark-circle" size={20} color={colors.brand.indigo} />
+                      )}
+                    </Pressable>
+                  ))
+                )}
+              </View>
+            </View>
 
             {/* Rest Timer Card */}
             <View style={styles.card}>
@@ -391,7 +556,16 @@ export default function WorkoutScreen() {
               </View>
             </View>
 
-            {/* Selected Exercise Set Logger */}
+            {/* Selected Exercise Set Logger or Empty State */}
+            {!selectedExercise ? (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>Search an exercise to start</Text>
+                <Text style={styles.exerciseMeta}>
+                  Pick an exercise above (or start from a saved routine) to log weight, reps, RPE,
+                  and rest time.
+                </Text>
+              </View>
+            ) : (
             <View style={styles.card}>
               <View style={styles.rowBetween}>
                 <View style={{ flex: 1 }}>
@@ -470,63 +644,145 @@ export default function WorkoutScreen() {
                 </View>
               )}
             </View>
-
-            {/* Exercise Library Picker */}
-            <View style={styles.card}>
-              <Text style={styles.kicker}>EXERCISE LIBRARY ({exercises.length})</Text>
-              <TextInput
-                value={searchTerm}
-                onChangeText={setSearchTerm}
-                placeholder="Search exercise..."
-                style={styles.input}
-              />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.rowGap}>
-                  {MUSCLES.map((m) => (
-                    <Pressable
-                      key={m}
-                      onPress={() => setMuscleFilter(m)}
-                      style={[styles.filterPill, muscleFilter === m && styles.presetBtnActive]}
-                    >
-                      <Text style={[styles.presetText, muscleFilter === m && styles.presetTextActive]}>
-                        {m.toUpperCase()}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </ScrollView>
-              <View style={{ gap: 6 }}>
-                {filteredExercises.map((ex) => (
-                  <Pressable
-                    key={ex.id}
-                    onPress={() => {
-                      Haptics.selectionAsync().catch(() => {});
-                      selectExercise(ex);
-                    }}
-                    style={[
-                      styles.exerciseRow,
-                      selectedExercise.id === ex.id && styles.exerciseRowActive,
-                    ]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.exerciseName}>{ex.name}</Text>
-                      <Text style={styles.exerciseMeta}>
-                        {ex.muscle_group} · {ex.equipment} {ex.is_compound ? '· Compound' : ''}
-                      </Text>
-                    </View>
-                    {selectedExercise.id === ex.id && (
-                      <Ionicons name="checkmark-circle" size={20} color={colors.brand.indigo} />
-                    )}
-                  </Pressable>
-                ))}
-              </View>
-            </View>
+            )}
           </>
         )}
 
         {/* ── SUB-TAB 1: ROUTINES & PLANS (M7) ── */}
         {subTabIndex === 1 && (
           <>
+            {/* My Routines */}
+            <View style={styles.card}>
+              <View style={styles.rowBetween}>
+                <View>
+                  <Text style={styles.kicker}>MY ROUTINES</Text>
+                  <Text style={styles.cardTitle}>Saved Routines ({routines.length})</Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    setEditingRoutineId(null);
+                    setRoutineDraftName('');
+                    setRoutineDraftExercises([]);
+                    setRoutineExSearch('');
+                    setRoutineEditorOpen(true);
+                  }}
+                  style={styles.primaryPill}
+                >
+                  <Ionicons name="add" size={16} color={colors.surface} />
+                  <Text style={styles.primaryPillText}>New Routine</Text>
+                </Pressable>
+              </View>
+
+              {routines.length === 0 ? (
+                <Text style={styles.exerciseMeta}>
+                  No saved routines yet. Create one from scratch or finish a workout to save it as a
+                  routine.
+                </Text>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {routines.map((rt) => (
+                    <View key={rt.id} style={styles.routineCard}>
+                      <View style={styles.rowBetween}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.exerciseName}>
+                            {rt.pinned ? '★ ' : ''}
+                            {rt.name}
+                          </Text>
+                          <Text style={styles.exerciseMeta}>
+                            {rt.exercises.length} exercise(s)
+                            {rt.last_used_at
+                              ? ` · Last used ${rt.last_used_at.slice(0, 10)}`
+                              : ' · Never used'}
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => {
+                            pinRoutineLocal(rt.pinned ? null : rt.id);
+                            setRoutines(listRoutinesLocal());
+                          }}
+                          style={styles.secondaryPill}
+                        >
+                          <Text style={styles.secondaryPillText}>
+                            {rt.pinned ? 'Unpin' : 'Pin'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      {rt.exercises.slice(0, 4).map((re) => (
+                        <Text key={re.id} style={styles.exerciseMeta}>
+                          • {re.exercise_name} ({re.target_sets}×{re.rep_min}
+                          {re.rep_max !== re.rep_min ? `-${re.rep_max}` : ''}
+                          {re.suggested_weight_kg > 0 ? ` @ ${re.suggested_weight_kg}kg` : ''})
+                        </Text>
+                      ))}
+                      <View style={styles.rowGap}>
+                        <Pressable
+                          onPress={() => handleStartRoutine(rt)}
+                          style={[styles.primaryPill, { flex: 1, justifyContent: 'center' }]}
+                        >
+                          <Ionicons name="play" size={14} color={colors.surface} />
+                          <Text style={styles.primaryPillText}>Start routine</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            setEditingRoutineId(rt.id);
+                            setRoutineDraftName(rt.name);
+                            setRoutineDraftExercises(
+                              rt.exercises.map((e) => ({
+                                exerciseId: e.exercise_id,
+                                exerciseName: e.exercise_name,
+                                targetSets: e.target_sets,
+                                repMin: e.rep_min,
+                                repMax: e.rep_max,
+                                suggestedWeightKg: e.suggested_weight_kg,
+                              }))
+                            );
+                            setRoutineExSearch('');
+                            setRoutineEditorOpen(true);
+                          }}
+                          style={styles.secondaryPill}
+                        >
+                          <Text style={styles.secondaryPillText}>Edit</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            duplicateRoutineLocal(rt.id);
+                            setRoutines(listRoutinesLocal());
+                          }}
+                          style={styles.secondaryPill}
+                        >
+                          <Text style={styles.secondaryPillText}>Duplicate</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            Alert.alert(
+                              'Delete Routine?',
+                              `Delete "${rt.name}"? Your past workout history will not be affected.`,
+                              [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                  text: 'Delete',
+                                  style: 'destructive',
+                                  onPress: () => {
+                                    deleteRoutineLocal(rt.id);
+                                    setRoutines(listRoutinesLocal());
+                                  },
+                                },
+                              ]
+                            )
+                          }
+                          style={styles.secondaryPill}
+                        >
+                          <Text style={[styles.secondaryPillText, { color: '#EF4444' }]}>
+                            Delete
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+
             <View style={styles.card}>
               <Text style={styles.kicker}>ACTIVE SPLIT</Text>
               <Text style={styles.cardTitle}>{activePlan.split}</Text>
@@ -691,7 +947,7 @@ export default function WorkoutScreen() {
       >
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <Text style={styles.cardTitle}>{selectedExercise.name} History</Text>
+            <Text style={styles.cardTitle}>{selectedExercise?.name ?? 'Exercise'} History</Text>
             <Pressable onPress={() => setHistoryOpen(false)}>
               <Ionicons name="close" size={24} color={colors.slate.primary} />
             </Pressable>
@@ -713,20 +969,348 @@ export default function WorkoutScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Session Summary Modal */}
+      {/* Session Saved + Save as Routine Modal */}
       <Modal visible={Boolean(summaryModal)} transparent animationType="fade">
         <View style={styles.summaryOverlay}>
           <View style={styles.summaryCard}>
+            <Text style={styles.kicker}>SESSION SAVED</Text>
             <Text style={styles.cardTitle}>Workout Completed!</Text>
             <Text style={styles.exerciseMeta}>
               Volume: {summaryModal?.totalVolumeKg ?? 0} kg · Sets: {summaryModal?.completedSets ?? 0} · Duration:{' '}
               {summaryModal?.durationMin ?? 1} min
             </Text>
-            <Pressable onPress={() => setSummaryModal(null)} style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>Done</Text>
+
+            {summaryModal && summaryModal.derived.exercises.length > 0 && (
+              <View style={{ gap: 8, marginTop: 4 }}>
+                <Text style={styles.label}>Save as routine</Text>
+                <TextInput
+                  value={routineSaveName}
+                  onChangeText={setRoutineSaveName}
+                  placeholder="Routine name"
+                  style={styles.input}
+                />
+                <View style={{ gap: 4 }}>
+                  {summaryModal.derived.exercises.map((de) => (
+                    <Text key={de.exerciseId} style={styles.exerciseMeta}>
+                      • {de.exerciseName}: {de.targetSets} × {de.repMin}
+                      {de.repMax !== de.repMin ? `-${de.repMax}` : ''}
+                      {de.suggestedWeightKg > 0 ? ` @ ${de.suggestedWeightKg} kg` : ''}
+                    </Text>
+                  ))}
+                </View>
+                <View style={styles.rowGap}>
+                  <Pressable
+                    onPress={() => {
+                      createRoutineLocal({
+                        name: routineSaveName.trim() || summaryModal.derived.defaultName,
+                        exercises: summaryModal.derived.exercises,
+                        lastUsedAt: new Date().toISOString(),
+                      });
+                      setRoutines(listRoutinesLocal());
+                      setSummaryModal(null);
+                    }}
+                    style={[styles.primaryBtn, { flex: 1 }]}
+                  >
+                    <Text style={styles.primaryBtnText}>Save routine</Text>
+                  </Pressable>
+                  {summaryModal.sourceRoutineId && (
+                    <Pressable
+                      onPress={() => {
+                        updateRoutineLocal(summaryModal.sourceRoutineId!, {
+                          exercises: summaryModal.derived.exercises,
+                        });
+                        setRoutines(listRoutinesLocal());
+                        setSummaryModal(null);
+                      }}
+                      style={[styles.secondaryPill, { paddingVertical: 14 }]}
+                    >
+                      <Text style={styles.secondaryPillText}>Update routine</Text>
+                    </Pressable>
+                  )}
+                </View>
+              </View>
+            )}
+
+            <Pressable onPress={() => setSummaryModal(null)} style={styles.secondaryPill}>
+              <Text style={styles.secondaryPillText}>Skip</Text>
             </Pressable>
           </View>
         </View>
+      </Modal>
+
+      {/* Add Custom Exercise Modal */}
+      <Modal
+        visible={customExModalOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setCustomExModalOpen(false)}
+      >
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>Add Custom Exercise</Text>
+            <Pressable onPress={() => setCustomExModalOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+            <Text style={styles.label}>Exercise name</Text>
+            <TextInput
+              value={customExName}
+              onChangeText={setCustomExName}
+              placeholder="e.g. Zercher Squat"
+              style={styles.input}
+            />
+            <Text style={styles.label}>Muscle group</Text>
+            <View style={styles.volumeWrap}>
+              {MUSCLES.filter((m) => m !== 'all').map((m) => (
+                <Pressable
+                  key={m}
+                  onPress={() => setCustomExMuscle(m)}
+                  style={[styles.filterPill, customExMuscle === m && styles.presetBtnActive]}
+                >
+                  <Text style={[styles.presetText, customExMuscle === m && styles.presetTextActive]}>
+                    {m.toUpperCase()}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.label}>Equipment</Text>
+            <View style={styles.volumeWrap}>
+              {['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'kettlebell'].map((eq) => (
+                <Pressable
+                  key={eq}
+                  onPress={() => setCustomExEquip(eq)}
+                  style={[styles.filterPill, customExEquip === eq && styles.presetBtnActive]}
+                >
+                  <Text style={[styles.presetText, customExEquip === eq && styles.presetTextActive]}>
+                    {eq.toUpperCase()}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              onPress={() => {
+                if (!customExName.trim()) {
+                  Alert.alert('Required', 'Enter an exercise name.');
+                  return;
+                }
+                const created = createCustomExerciseLocal({
+                  name: customExName,
+                  muscleGroup: customExMuscle,
+                  equipment: customExEquip,
+                });
+                setExercises(getExercisesLocal());
+                selectExercise(created);
+                setCustomExModalOpen(false);
+              }}
+              style={styles.primaryBtn}
+            >
+              <Text style={styles.primaryBtnText}>Save Custom Exercise</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Start From Routine Picker Modal */}
+      <Modal
+        visible={routinePickerOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setRoutinePickerOpen(false)}
+      >
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>Start From Routine</Text>
+            <Pressable onPress={() => setRoutinePickerOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+            {routines.map((rt) => (
+              <Pressable
+                key={rt.id}
+                onPress={() => handleStartRoutine(rt)}
+                style={styles.routineCard}
+              >
+                <Text style={styles.exerciseName}>
+                  {rt.pinned ? '★ ' : ''}
+                  {rt.name}
+                </Text>
+                <Text style={styles.exerciseMeta}>
+                  {rt.exercises.length} exercise(s) ·{' '}
+                  {rt.exercises.map((e) => e.exercise_name).join(', ')}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Create / Edit Routine Modal */}
+      <Modal
+        visible={routineEditorOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setRoutineEditorOpen(false)}
+      >
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>
+              {editingRoutineId ? 'Edit Routine' : 'New Routine'}
+            </Text>
+            <Pressable onPress={() => setRoutineEditorOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+            <Text style={styles.label}>Routine name</Text>
+            <TextInput
+              value={routineDraftName}
+              onChangeText={setRoutineDraftName}
+              placeholder="e.g. Upper Push"
+              style={styles.input}
+            />
+            <Text style={styles.kicker}>EXERCISES ({routineDraftExercises.length})</Text>
+            {routineDraftExercises.map((re, idx) => (
+              <View key={`${re.exerciseId}_${idx}`} style={styles.routineCard}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.exerciseName}>
+                    {idx + 1}. {re.exerciseName}
+                  </Text>
+                  <View style={styles.rowGap}>
+                    {idx > 0 && (
+                      <Pressable
+                        onPress={() => {
+                          const next = [...routineDraftExercises];
+                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                          setRoutineDraftExercises(next);
+                        }}
+                      >
+                        <Ionicons name="arrow-up" size={18} color={colors.slate.primary} />
+                      </Pressable>
+                    )}
+                    {idx < routineDraftExercises.length - 1 && (
+                      <Pressable
+                        onPress={() => {
+                          const next = [...routineDraftExercises];
+                          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                          setRoutineDraftExercises(next);
+                        }}
+                      >
+                        <Ionicons name="arrow-down" size={18} color={colors.slate.primary} />
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={() =>
+                        setRoutineDraftExercises(routineDraftExercises.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                    </Pressable>
+                  </View>
+                </View>
+                <View style={styles.rowGap}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.exerciseMeta}>Sets</Text>
+                    <TextInput
+                      value={String(re.targetSets)}
+                      keyboardType="number-pad"
+                      style={styles.input}
+                      onChangeText={(v) => {
+                        const next = [...routineDraftExercises];
+                        next[idx] = { ...re, targetSets: Math.max(1, Number(v) || 1) };
+                        setRoutineDraftExercises(next);
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.exerciseMeta}>Min Reps</Text>
+                    <TextInput
+                      value={String(re.repMin)}
+                      keyboardType="number-pad"
+                      style={styles.input}
+                      onChangeText={(v) => {
+                        const next = [...routineDraftExercises];
+                        next[idx] = { ...re, repMin: Math.max(1, Number(v) || 1) };
+                        setRoutineDraftExercises(next);
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.exerciseMeta}>Max Reps</Text>
+                    <TextInput
+                      value={String(re.repMax)}
+                      keyboardType="number-pad"
+                      style={styles.input}
+                      onChangeText={(v) => {
+                        const next = [...routineDraftExercises];
+                        next[idx] = { ...re, repMax: Math.max(1, Number(v) || 1) };
+                        setRoutineDraftExercises(next);
+                      }}
+                    />
+                  </View>
+                </View>
+              </View>
+            ))}
+
+            <Text style={styles.kicker}>ADD EXERCISE</Text>
+            <TextInput
+              value={routineExSearch}
+              onChangeText={setRoutineExSearch}
+              placeholder="Search exercise to add..."
+              style={styles.input}
+            />
+            {searchExercises(exercises, routineExSearch, 'all')
+              .slice(0, 8)
+              .map((ex) => (
+                <Pressable
+                  key={ex.id}
+                  onPress={() =>
+                    setRoutineDraftExercises([
+                      ...routineDraftExercises,
+                      {
+                        exerciseId: ex.id,
+                        exerciseName: ex.name,
+                        targetSets: 3,
+                        repMin: 8,
+                        repMax: 12,
+                        suggestedWeightKg: 0,
+                      },
+                    ])
+                  }
+                  style={styles.exerciseRow}
+                >
+                  <Text style={styles.exerciseName}>{ex.name}</Text>
+                  <Ionicons name="add-circle" size={20} color={colors.brand.indigo} />
+                </Pressable>
+              ))}
+
+            <Pressable
+              onPress={() => {
+                if (routineDraftExercises.length === 0) {
+                  Alert.alert('Add Exercise', 'Add at least one exercise to save the routine.');
+                  return;
+                }
+                if (editingRoutineId) {
+                  updateRoutineLocal(editingRoutineId, {
+                    name: routineDraftName.trim() || 'Workout',
+                    exercises: routineDraftExercises,
+                  });
+                } else {
+                  createRoutineLocal({
+                    name: routineDraftName.trim() || 'Workout',
+                    exercises: routineDraftExercises,
+                  });
+                }
+                setRoutines(listRoutinesLocal());
+                setRoutineEditorOpen(false);
+              }}
+              style={styles.primaryBtn}
+            >
+              <Text style={styles.primaryBtnText}>Save Routine</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );
@@ -801,6 +1385,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   exerciseRowActive: { backgroundColor: colors.macro.caloriesBg, borderWidth: 1.5, borderColor: colors.brand.indigo },
+  routineCard: {
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: 14,
+    padding: 12,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
   exerciseName: { fontSize: 13, fontWeight: '700', color: colors.slate.primary },
   exerciseMeta: { fontSize: 11, fontWeight: '600', color: colors.slate.secondary, marginTop: 2 },
   volumeWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

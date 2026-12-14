@@ -72,6 +72,7 @@ import {
 const SLOTS: MealSlot[] = ['breakfast', 'lunch', 'snack', 'dinner'];
 const SLOT_LABELS = ['Breakfast', 'Lunch', 'Snack', 'Dinner'];
 const SUB_TABS = ['Food Diary', 'Search & Barcode', 'Meal Snap'];
+const QUICK_CATEGORIES = ['All', 'Dal', 'Rice', 'Roti/Bread', 'Paneer', 'Chicken', 'Egg', 'Fish & Seafood', 'Veg Sabzi', 'Snacks'];
 
 export default function NutritionScreen() {
   const { profile } = useProfile();
@@ -113,6 +114,7 @@ export default function NutritionScreen() {
   const [pendingBarcode, setPendingBarcode] = useState<string | null>(null);
   const [addModeIndex, setAddModeIndex] = useState(0); // 0=Search, 1=Custom
   const [libraryTabIndex, setLibraryTabIndex] = useState(0); // 0=Search, 1=Recent, 2=Favorites, 3=My Meals, 4=Dishes
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [modalQuery, setModalQuery] = useState('');
   const [modalSelectedFood, setModalSelectedFood] = useState<FoodV2Item | null>(null);
   const [modalGramsStr, setModalGramsStr] = useState('140');
@@ -149,7 +151,10 @@ export default function NutritionScreen() {
   const [snapPhotoUri, setSnapPhotoUri] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<OfflineSnapCandidate[]>([]);
 
-  const modalSearchResults = useMemo(() => searchFoodsV2Local(modalQuery, 40), [modalQuery, foodsVersion]);
+  const modalSearchResults = useMemo(
+    () => searchFoodsV2Local(modalQuery, 40, categoryFilter),
+    [modalQuery, categoryFilter, foodsVersion]
+  );
   const m2SearchResults = useMemo(() => searchFoodsV2Local(m2Query, 40), [m2Query, foodsVersion]);
   const recentFoods = useMemo(() => listRecentFoodsV2Local(25), [foodsVersion]);
   const favoriteFoods = useMemo(() => listFavoriteFoodsV2Local(), [foodsVersion]);
@@ -829,11 +834,35 @@ export default function NutritionScreen() {
                     onChangeText={setModalQuery}
                     placeholder={
                       libraryTabIndex === 4
-                        ? 'Search dishes (e.g. Dal, Chicken Bowl)...'
-                        : 'Search 3,600+ foods, aliases (roti, dal)...'
+                        ? 'Search 200+ dishes (e.g. Dal, Chicken Biryani)...'
+                        : 'Search foods, Hindi aliases (roti, dal, dahi)...'
                     }
                     style={styles.input}
                   />
+                )}
+
+                {libraryTabIndex === 0 && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {QUICK_CATEGORIES.map((cat) => (
+                      <Pressable
+                        key={cat}
+                        onPress={() => setCategoryFilter(cat)}
+                        style={[
+                          styles.secondaryPill,
+                          categoryFilter === cat && { backgroundColor: colors.brand.indigo },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.secondaryPillText,
+                            categoryFilter === cat && { color: colors.surface },
+                          ]}
+                        >
+                          {cat}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
                 )}
 
                 {libraryTabIndex === 3 && (

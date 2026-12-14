@@ -6,7 +6,13 @@
     "equipment": "barbell",
     "pattern": "horizontal_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "bench",
+      "flat bench",
+      "bb bench",
+      "chest press"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000002",
@@ -15,7 +21,11 @@
     "equipment": "dumbbell",
     "pattern": "incline_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "incline db",
+      "incline press"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000003",
@@ -24,7 +34,12 @@
     "equipment": "barbell",
     "pattern": "squat",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "squat",
+      "back squat",
+      "bb squat"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000004",
@@ -33,7 +48,11 @@
     "equipment": "barbell",
     "pattern": "hinge",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "rdl",
+      "stiff leg deadlift"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000005",
@@ -42,7 +61,12 @@
     "equipment": "barbell",
     "pattern": "deadlift",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "deadlift",
+      "dl",
+      "bb deadlift"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000006",
@@ -51,7 +75,12 @@
     "equipment": "barbell",
     "pattern": "horizontal_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "bb row",
+      "barbell row",
+      "bent over row"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000007",
@@ -60,7 +89,12 @@
     "equipment": "bodyweight",
     "pattern": "vertical_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "pullup",
+      "pull up",
+      "chin"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000008",
@@ -69,7 +103,8 @@
     "equipment": "barbell",
     "pattern": "vertical_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000009",
@@ -78,7 +113,8 @@
     "equipment": "dumbbell",
     "pattern": "lateral_raise",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000010",
@@ -87,7 +123,8 @@
     "equipment": "barbell",
     "pattern": "curl",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000011",
@@ -96,7 +133,8 @@
     "equipment": "cable",
     "pattern": "triceps",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000012",
@@ -105,7 +143,8 @@
     "equipment": "cable",
     "pattern": "core",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000013",
@@ -114,7 +153,8 @@
     "equipment": "dumbbell",
     "pattern": "horizontal_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000014",
@@ -123,7 +163,8 @@
     "equipment": "barbell",
     "pattern": "incline_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000015",
@@ -132,7 +173,8 @@
     "equipment": "machine",
     "pattern": "horizontal_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000016",
@@ -141,7 +183,8 @@
     "equipment": "bodyweight",
     "pattern": "horizontal_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000017",
@@ -150,7 +193,8 @@
     "equipment": "bodyweight",
     "pattern": "horizontal_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000018",
@@ -159,7 +203,8 @@
     "equipment": "cable",
     "pattern": "fly",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000019",
@@ -168,7 +213,12 @@
     "equipment": "cable",
     "pattern": "vertical_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "lat pulldown",
+      "pulldown",
+      "cable pulldown"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000020",
@@ -177,7 +227,8 @@
     "equipment": "bodyweight",
     "pattern": "vertical_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000021",
@@ -186,7 +237,8 @@
     "equipment": "cable",
     "pattern": "horizontal_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000022",
@@ -195,7 +247,8 @@
     "equipment": "dumbbell",
     "pattern": "horizontal_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000023",
@@ -204,7 +257,8 @@
     "equipment": "machine",
     "pattern": "horizontal_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000024",
@@ -213,7 +267,8 @@
     "equipment": "barbell",
     "pattern": "horizontal_pull",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000025",
@@ -222,7 +277,8 @@
     "equipment": "machine",
     "pattern": "squat",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000026",
@@ -231,7 +287,8 @@
     "equipment": "dumbbell",
     "pattern": "squat",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000027",
@@ -240,7 +297,8 @@
     "equipment": "machine",
     "pattern": "squat",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000028",
@@ -249,7 +307,8 @@
     "equipment": "barbell",
     "pattern": "squat",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000029",
@@ -258,7 +317,8 @@
     "equipment": "dumbbell",
     "pattern": "lunge",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000030",
@@ -267,7 +327,8 @@
     "equipment": "dumbbell",
     "pattern": "lunge",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000031",
@@ -276,7 +337,8 @@
     "equipment": "barbell",
     "pattern": "glute",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000032",
@@ -285,7 +347,8 @@
     "equipment": "dumbbell",
     "pattern": "hinge",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000033",
@@ -294,7 +357,8 @@
     "equipment": "machine",
     "pattern": "leg_curl",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000034",
@@ -303,7 +367,8 @@
     "equipment": "machine",
     "pattern": "leg_curl",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000035",
@@ -312,7 +377,8 @@
     "equipment": "machine",
     "pattern": "leg_extension",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000036",
@@ -321,7 +387,8 @@
     "equipment": "machine",
     "pattern": "calf",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000037",
@@ -330,7 +397,8 @@
     "equipment": "machine",
     "pattern": "calf",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000038",
@@ -339,7 +407,8 @@
     "equipment": "dumbbell",
     "pattern": "vertical_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000039",
@@ -348,7 +417,8 @@
     "equipment": "machine",
     "pattern": "vertical_push",
     "is_compound": true,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000040",
@@ -357,7 +427,8 @@
     "equipment": "cable",
     "pattern": "lateral_raise",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000041",
@@ -366,7 +437,8 @@
     "equipment": "dumbbell",
     "pattern": "rear_delt",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000042",
@@ -375,7 +447,8 @@
     "equipment": "cable",
     "pattern": "rear_delt",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000043",
@@ -384,7 +457,8 @@
     "equipment": "machine",
     "pattern": "rear_delt",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000044",
@@ -393,7 +467,8 @@
     "equipment": "dumbbell",
     "pattern": "curl",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000045",
@@ -402,7 +477,8 @@
     "equipment": "dumbbell",
     "pattern": "curl",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000046",
@@ -411,7 +487,8 @@
     "equipment": "cable",
     "pattern": "curl",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000047",
@@ -420,7 +497,8 @@
     "equipment": "cable",
     "pattern": "triceps",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000048",
@@ -429,7 +507,8 @@
     "equipment": "barbell",
     "pattern": "triceps",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000049",
@@ -438,7 +517,8 @@
     "equipment": "bodyweight",
     "pattern": "core",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": []
   },
   {
     "id": "20000000-0000-0000-0000-000000000050",
@@ -447,7 +527,11 @@
     "equipment": "cable",
     "pattern": "core",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "ab crunch",
+      "rope crunch"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000051",
@@ -456,7 +540,11 @@
     "equipment": "bodyweight",
     "pattern": "core",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "front plank",
+      "core hold"
+    ]
   },
   {
     "id": "20000000-0000-0000-0000-000000000052",
@@ -465,6 +553,1285 @@
     "equipment": "bodyweight",
     "pattern": "core",
     "is_compound": false,
-    "is_custom": false
+    "is_custom": false,
+    "aliases": [
+      "ab wheel",
+      "rollout"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000053",
+    "name": "Decline Barbell Bench Press",
+    "muscle_group": "chest",
+    "equipment": "barbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "decline bench"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000054",
+    "name": "Decline Dumbbell Press",
+    "muscle_group": "chest",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "decline db"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000055",
+    "name": "Incline Machine Chest Press",
+    "muscle_group": "chest",
+    "equipment": "machine",
+    "pattern": "incline_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "incline machine"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000056",
+    "name": "High-to-Low Cable Fly",
+    "muscle_group": "chest",
+    "equipment": "cable",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "lower chest fly"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000057",
+    "name": "Low-to-High Cable Fly",
+    "muscle_group": "chest",
+    "equipment": "cable",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "upper chest fly"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000058",
+    "name": "Dumbbell Fly",
+    "muscle_group": "chest",
+    "equipment": "dumbbell",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "db fly"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000059",
+    "name": "Pec Deck Fly",
+    "muscle_group": "chest",
+    "equipment": "machine",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "pec deck",
+      "butterfly"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000060",
+    "name": "Incline Push-Up",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "incline_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "incline pushup"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000061",
+    "name": "Decline Push-Up",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "decline pushup"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000062",
+    "name": "Diamond Push-Up",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "close grip pushup"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000063",
+    "name": "Chest Dip",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "dips",
+      "parallel bar dip"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000064",
+    "name": "Landmine Press",
+    "muscle_group": "chest",
+    "equipment": "barbell",
+    "pattern": "incline_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "landmine chest press"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000065",
+    "name": "Svend Press",
+    "muscle_group": "chest",
+    "equipment": "plate",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "plate press"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000066",
+    "name": "Wide-Grip Lat Pulldown",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "wide pulldown"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000067",
+    "name": "Close-Grip Lat Pulldown",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "v bar pulldown"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000068",
+    "name": "Single-Arm Dumbbell Row",
+    "muscle_group": "back",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "one arm db row",
+      "db row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000069",
+    "name": "Chest-Supported Dumbbell Row",
+    "muscle_group": "back",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "incline db row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000070",
+    "name": "Pendlay Row",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "pendlay"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000071",
+    "name": "Machine High Row",
+    "muscle_group": "back",
+    "equipment": "machine",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "high row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000072",
+    "name": "Machine Seated Row",
+    "muscle_group": "back",
+    "equipment": "machine",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "seated row machine"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000073",
+    "name": "Straight-Arm Cable Pulldown",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "lat pullover",
+      "straight arm pulldown"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000074",
+    "name": "Dumbbell Pullover",
+    "muscle_group": "back",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "db pullover"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000075",
+    "name": "Inverted Row",
+    "muscle_group": "back",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "australian pullup",
+      "bodyweight row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000076",
+    "name": "Rack Pull",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "deadlift",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "block pull"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000077",
+    "name": "Back Extension",
+    "muscle_group": "back",
+    "equipment": "bodyweight",
+    "pattern": "hinge",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "hyperextension",
+      "45 degree back extension"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000078",
+    "name": "Meadows Row",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "landmine row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000079",
+    "name": "Reverse Lunge",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "reverse lunges"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000080",
+    "name": "Barbell Hip Thrust",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "hip thrust",
+      "glute bridge"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000081",
+    "name": "Single-Leg Romanian Deadlift",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "single leg rdl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000082",
+    "name": "Sumo Deadlift",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "deadlift",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "sumo dl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000083",
+    "name": "Step-Up",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "box step up"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000084",
+    "name": "Hip Abduction Machine",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "isolation_legs",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "abductor"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000085",
+    "name": "Hip Adduction Machine",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "isolation_legs",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "adductor"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000086",
+    "name": "Nordic Hamstring Curl",
+    "muscle_group": "legs",
+    "equipment": "bodyweight",
+    "pattern": "hinge",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "nordic curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000087",
+    "name": "Bodyweight Squat",
+    "muscle_group": "legs",
+    "equipment": "bodyweight",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "air squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000088",
+    "name": "Jump Squat",
+    "muscle_group": "legs",
+    "equipment": "bodyweight",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "plyo squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000089",
+    "name": "Sissy Squat",
+    "muscle_group": "legs",
+    "equipment": "bodyweight",
+    "pattern": "squat",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "quad squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000090",
+    "name": "Seated Dumbbell Shoulder Press",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "db shoulder press",
+      "db ohp"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000091",
+    "name": "Arnold Press",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "db arnold"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000092",
+    "name": "Machine Lateral Raise",
+    "muscle_group": "shoulders",
+    "equipment": "machine",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "lateral raise machine"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000093",
+    "name": "Dumbbell Front Raise",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "front raise"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000094",
+    "name": "Bent-Over Dumbbell Rear Delt Fly",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "rear delt raise"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000095",
+    "name": "Barbell Upright Row",
+    "muscle_group": "shoulders",
+    "equipment": "barbell",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "upright row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000096",
+    "name": "Cable Upright Row",
+    "muscle_group": "shoulders",
+    "equipment": "cable",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "cable upright"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000097",
+    "name": "Barbell Shrug",
+    "muscle_group": "shoulders",
+    "equipment": "barbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "shrugs",
+      "trap shrug"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000098",
+    "name": "Dumbbell Shrug",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "db shrug"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000099",
+    "name": "Pike Push-Up",
+    "muscle_group": "shoulders",
+    "equipment": "bodyweight",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "pike pushup"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000100",
+    "name": "EZ-Bar Curl",
+    "muscle_group": "arms",
+    "equipment": "barbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "ez curl",
+      "preacher ez"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000101",
+    "name": "Dumbbell Bicep Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "db curl",
+      "bicep curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000102",
+    "name": "Hammer Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "db hammer curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000103",
+    "name": "Preacher Curl",
+    "muscle_group": "arms",
+    "equipment": "machine",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "preacher"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000104",
+    "name": "Cable Bicep Curl",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "cable curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000105",
+    "name": "Concentration Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "conc curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000106",
+    "name": "Straight-Bar Tricep Pushdown",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "bar pushdown"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000107",
+    "name": "Overhead Cable Tricep Extension",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "overhead tricep",
+      "katana"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000108",
+    "name": "Dumbbell Overhead Tricep Extension",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "db overhead tricep"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000109",
+    "name": "Close-Grip Bench Press",
+    "muscle_group": "arms",
+    "equipment": "barbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "cgbp",
+      "close grip bench"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000110",
+    "name": "Bench Dip",
+    "muscle_group": "arms",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "tricep dip"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000111",
+    "name": "Dumbbell Kickback",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "tricep kickback"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000112",
+    "name": "Wrist Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "forearm curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000113",
+    "name": "Reverse Barbell Curl",
+    "muscle_group": "arms",
+    "equipment": "barbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "forearm reverse curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000114",
+    "name": "Captain Chair Leg Raise",
+    "muscle_group": "core",
+    "equipment": "machine",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "knee raise"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000115",
+    "name": "Russian Twist",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "russian twists"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000116",
+    "name": "Bicycle Crunch",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "bicycle"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000117",
+    "name": "Side Plank",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "oblique plank"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000118",
+    "name": "Dead Bug",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "deadbug"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000119",
+    "name": "Pallof Press",
+    "muscle_group": "core",
+    "equipment": "cable",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "anti rotation"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000120",
+    "name": "Decline Sit-Up",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "decline crunch"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000121",
+    "name": "Mountain Climber",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "mountain climbers"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000122",
+    "name": "Woodchopper",
+    "muscle_group": "core",
+    "equipment": "cable",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "cable woodchop"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000123",
+    "name": "Farmer Carry",
+    "muscle_group": "full_body",
+    "equipment": "dumbbell",
+    "pattern": "carry",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "farmers walk",
+      "carry"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000124",
+    "name": "Kettlebell Swing",
+    "muscle_group": "full_body",
+    "equipment": "kettlebell",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "kb swing"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000125",
+    "name": "Burpee",
+    "muscle_group": "full_body",
+    "equipment": "bodyweight",
+    "pattern": "conditioning",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "burpees"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000126",
+    "name": "Smith Machine Bench Press",
+    "muscle_group": "chest",
+    "equipment": "machine",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "smith bench"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000127",
+    "name": "Smith Machine Incline Press",
+    "muscle_group": "chest",
+    "equipment": "machine",
+    "pattern": "incline_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "smith incline"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000128",
+    "name": "Dumbbell Squeeze Press",
+    "muscle_group": "chest",
+    "equipment": "dumbbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "hex press",
+      "crush press"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000129",
+    "name": "Cable Crossover",
+    "muscle_group": "chest",
+    "equipment": "cable",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "crossover"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000130",
+    "name": "Archer Push-Up",
+    "muscle_group": "chest",
+    "equipment": "bodyweight",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "archer pushup"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000131",
+    "name": "Neutral-Grip Pull-Up",
+    "muscle_group": "back",
+    "equipment": "bodyweight",
+    "pattern": "vertical_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "neutral pullup"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000132",
+    "name": "Underhand Barbell Row",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "yates row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000133",
+    "name": "Cable Straight-Bar Row",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "wide cable row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000134",
+    "name": "Single-Arm Cable Row",
+    "muscle_group": "back",
+    "equipment": "cable",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "one arm cable row"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000135",
+    "name": "Seal Row",
+    "muscle_group": "back",
+    "equipment": "barbell",
+    "pattern": "horizontal_pull",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "bench pull"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000136",
+    "name": "Machine Pullover",
+    "muscle_group": "back",
+    "equipment": "machine",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "nautilus pullover"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000137",
+    "name": "Smith Machine Squat",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "smith squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000138",
+    "name": "Pendulum Squat",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "pendulum"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000139",
+    "name": "Belt Squat",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "belt squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000140",
+    "name": "Dumbbell Sumo Squat",
+    "muscle_group": "legs",
+    "equipment": "dumbbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "sumo squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000141",
+    "name": "Box Squat",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "parallel box squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000142",
+    "name": "Pause Squat",
+    "muscle_group": "legs",
+    "equipment": "barbell",
+    "pattern": "squat",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "paused squat"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000143",
+    "name": "Glute-Ham Raise",
+    "muscle_group": "legs",
+    "equipment": "bodyweight",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "ghr"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000144",
+    "name": "Cable Pull-Through",
+    "muscle_group": "legs",
+    "equipment": "cable",
+    "pattern": "hinge",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "pull through"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000145",
+    "name": "Donkey Calf Raise",
+    "muscle_group": "legs",
+    "equipment": "machine",
+    "pattern": "isolation_legs",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "donkey calf"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000146",
+    "name": "Seated Dumbbell Lateral Raise",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "seated lateral"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000147",
+    "name": "Lu Raise",
+    "muscle_group": "shoulders",
+    "equipment": "dumbbell",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "full rom lateral raise"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000148",
+    "name": "Cable Rear Delt Fly",
+    "muscle_group": "shoulders",
+    "equipment": "cable",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "cable reverse fly"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000149",
+    "name": "Landmine Shoulder Press",
+    "muscle_group": "shoulders",
+    "equipment": "barbell",
+    "pattern": "vertical_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "single arm landmine press"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000150",
+    "name": "Spider Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "spider curls"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000151",
+    "name": "Bayesian Cable Curl",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "behind back cable curl"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000152",
+    "name": "Zottman Curl",
+    "muscle_group": "arms",
+    "equipment": "dumbbell",
+    "pattern": "isolation_pull",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "zottman"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000153",
+    "name": "Single-Arm Tricep Pushdown",
+    "muscle_group": "arms",
+    "equipment": "cable",
+    "pattern": "isolation_push",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "one arm pushdown"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000154",
+    "name": "JM Press",
+    "muscle_group": "arms",
+    "equipment": "barbell",
+    "pattern": "horizontal_push",
+    "is_compound": true,
+    "is_custom": false,
+    "aliases": [
+      "jm press"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000155",
+    "name": "Decline Reverse Crunch",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "reverse crunch"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000156",
+    "name": "Hollow Body Hold",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "hollow hold"
+    ]
+  },
+  {
+    "id": "20000000-0000-0000-0000-000000000157",
+    "name": "L-Sit Hold",
+    "muscle_group": "core",
+    "equipment": "bodyweight",
+    "pattern": "core",
+    "is_compound": false,
+    "is_custom": false,
+    "aliases": [
+      "l sit"
+    ]
   }
 ]
