@@ -182,4 +182,71 @@ test('Favorites, recents, local overrides, My Meals, and copy between dates', ()
 
   const copied = copyMealsBetweenDatesLocal('2026-12-12', '2026-12-13', 'breakfast');
   assert.equal(copied, 1);
+
+  // Removing or changing the source food must NOT alter existing diary history (macros are stored on the row)
+  userRaw.prepare(`DELETE FROM local_foods WHERE id = ?`).run(sample.id);
+  const row = userRaw.prepare(`SELECT kcal, protein_g FROM local_meal_items WHERE date_str = '2026-12-13'`).get();
+  assert.equal(row.kcal, 312);
+  assert.equal(row.protein_g, 11.2);
+});
+
+test('Phase 0 audit: word-boundary aliases, no rotisserie/candy pollution, and 5 dishes within range', () => {
+  const userRaw = new DatabaseSync(':memory:');
+  userRaw.exec(`
+    CREATE TABLE local_foods (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      brand TEXT NOT NULL,
+      barcode TEXT,
+      per_100g_kcal REAL NOT NULL,
+      per_100g_protein REAL NOT NULL,
+      per_100g_carb REAL NOT NULL,
+      per_100g_fat REAL NOT NULL,
+      serving_g REAL NOT NULL,
+      source TEXT NOT NULL
+    );
+  `);
+  const libRaw = new DatabaseSync(LIB_DB_PATH, { readOnly: true });
+  setFoodV2DbsForTest(wrapDb(userRaw), wrapDb(libRaw));
+  ensureFoodV2UserSchema();
+  setRegionPackEnabledLocal('south_asian', true);
+
+  // "roti" must not return rotisserie items
+  const rotiHits = searchFoodsV2Local('roti');
+  assert.ok(rotiHits.length > 0, 'roti should match flatbread items');
+  assert.ok(
+    rotiHits.every((f) => !/rotisserie/i.test(f.name)),
+    'roti search must not return rotisserie items'
+  );
+
+  // "dal" returns lentil/dal items first
+  const dalHits = searchFoodsV2Local('dal');
+  assert.ok(dalHits.length > 0);
+  assert.match(dalHits[0].name, /lentil/i);
+
+  // "curd" / "dahi" must not return candy coating
+  for (const term of ['curd', 'dahi']) {
+    const hits = searchFoodsV2Local(term);
+    assert.ok(hits.every((f) => !/candies|confectioner/i.test(f.name)));
+  }
+
+  // No suffix-padded dishes
+  const allDishes = libRaw.prepare(`SELECT * FROM dishes`).all();
+  assert.equal(allDishes.length, 24);
+  assert.ok(allDishes.every((d) => !/Family Style|Lunch Box|Post-Workout/i.test(d.name)));
+
+  // Five audited dishes are all within plausible calorie ranges
+  const expectedRanges = {
+    'Spiced Chickpea Curry & Basmati Rice': [360, 620],
+    'Curd Rice Bowl': [260, 460],
+    'Paneer & Spinach (Palak Paneer)': [260, 460],
+    'Egg Bhurji & Roti': [280, 480],
+    'Dal & Roti Plate': [300, 500],
+  };
+  for (const [name, [minK, maxK]] of Object.entries(expectedRanges)) {
+    const d = allDishes.find((x) => x.name === name);
+    assert.ok(d, `Missing dish: ${name}`);
+    const kcal = Math.round((d.per_100g_kcal * d.serving_g) / 100);
+    assert.ok(kcal >= minK && kcal <= maxK, `${name} kcal=${kcal} outside [${minK}, ${maxK}]`);
+  }
 });

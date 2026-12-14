@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
- * PulseLife Food Library v2 Build Pipeline & Quality Gate
+ * PulseLife Food Library v2 Build Pipeline & Strict Quality Gate (Phase 0)
  *
- * Downloads official public-domain USDA FoodData Central SR Legacy CSVs (cached in .cache/fdc),
- * curates ~1,500+ core foods + 6 regional packs (>=300 foods each) + >=150 ingredient-computed dishes,
- * writes apps/mobile/assets/food-library.db (< 8 MB) with FTS5 search, and enforces strict quality gates.
+ * - Uses official public-domain USDA FoodData Central SR Legacy CSVs (cached in .cache/fdc).
+ * - Regional packs are explicitly curated (no arbitrary bucketing, no candy/junk snacks).
+ * - Aliases are word-boundary curated (no "roti" -> rotisserie, no "dahi" -> yogurt candy).
+ * - Dishes reference explicit USDA fdcIds (no fuzzy matching, no curatedFoods[0] fallback).
+ * - No suffix padding: 1 row per distinct dish.
+ * - Strict quality gates: unresolved ingredients, deny-list check, >=3 ingredients, cooked_yield_g,
+ *   <=330 kcal/100g cooked dish cap, per-serving plausibility bounds, 12% energy consistency, < 8 MB.
  *
  * Usage:
  *   node scripts/build-food-db.mjs
@@ -16,6 +20,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { CURATED_DISHES } from './food-data/curated-dishes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -33,63 +38,80 @@ const REGION_PACKS = [
   'us_western',
 ];
 
-const PACK_KEYWORDS = {
+const JUNK_DENY_RE =
+  /\b(candies|candy|confectioner|cookie|cookies|cracker|crackers|frosting|icing|pie crust|salad dressing|potato chips|babyfood|infant formula|sea cucumber|whitefish, eggs|onion rings|milk chocolate|caramel|chewing gum|soda|carbonated|gelatin dessert)\b/i;
+
+const DISH_INGREDIENT_DENY_RE =
+  /\b(oil|dressing|candy|candies|confectioner|soup|pie|crust|coating|sea cucumber|whitefish|onion rings)\b/i;
+
+// Word-boundary curated pack inclusion patterns (genuinely relevant foods only)
+const PACK_RULES = {
   south_asian: [
-    'lentil', 'chickpea', 'garbanzo', 'basmati', 'ghee', 'yogurt', 'paneer', 'cumin',
-    'turmeric', 'coriander', 'cardamom', 'ginger', 'garlic', 'mango', 'okra', 'eggplant',
-    'cauliflower', 'spinach', 'mustard', 'chili', 'rice', 'flatbread', 'naan', 'roti',
-    'chapati', 'pita', 'wheat flour', 'whole-wheat', 'mung', 'pigeon pea', 'black gram',
-    'tamarind', 'coconut', 'cashew', 'pistachio', 'tea', 'milk', 'butter', 'mutton', 'goat',
+    /\blentils\b/i, /\bchickpeas\b/i, /\bmung beans\b/i, /\bpigeon peas\b/i,
+    /\bbasmati\b/i, /\bclarified butter\b/i, /\bghee\b/i, /\bcurd\b/i,
+    /\byogurt, plain\b/i, /\bqueso fresco\b/i, /\bqueso blanco\b/i,
+    /\bcumin\b/i, /\bturmeric\b/i, /\bcoriander\b/i, /\bcardamom\b/i,
+    /\bginger root\b/i, /\bgarlic, raw\b/i, /\bmango\b/i, /\bokra\b/i,
+    /\beggplant\b/i, /\bcauliflower\b/i, /\bspinach\b/i, /\bmustard\b/i,
+    /\bbread, pita\b/i, /\bwhole wheat\b/i, /\btamarind\b/i, /\bcoconut\b/i,
+    /\bgoat\b/i, /\bcashew\b/i, /\bpistachio\b/i,
   ],
   east_asian: [
-    'tofu', 'soy', 'edamame', 'miso', 'seaweed', 'noodle', 'bok choy', 'shiitake',
-    'sesame', 'scallion', 'green onion', 'jasmine', 'glutinous', 'teriyaki', 'wakame',
-    'nori', 'daikon', 'bamboo', 'water chestnut', 'bean sprout', 'lychee', 'ramen',
-    'udon', 'soba', 'duck', 'pork', 'shrimp', 'squid', 'octopus', 'salmon', 'tuna',
-    'mackerel', 'cabbage', 'napa', 'radish', 'ginger', 'tea', 'rice',
+    /\btofu\b/i, /\bsoy sauce\b/i, /\bedamame\b/i, /\bmiso\b/i, /\bseaweed\b/i,
+    /\bnoodles, japanese\b/i, /\bnoodles, egg\b/i, /\bpak-choi\b/i,
+    /\bshiitake\b/i, /\bsesame\b/i, /\bscallions\b/i, /\bwaterchestnuts\b/i,
+    /\bbamboo shoots\b/i, /\bbean sprouts\b/i, /\blychees\b/i, /\bdaikon\b/i,
+    /\bduck, domesticated\b/i, /\bshrimp\b/i, /\bsquid\b/i, /\bmackerel\b/i,
+    /\btea, brewed\b/i,
   ],
   mediterranean: [
-    'olive', 'feta', 'mozzarella', 'parmesan', 'ricotta', 'hummus', 'tahini', 'lamb',
-    'sardine', 'anchovy', 'artichoke', 'fig', 'date', 'oregano', 'basil', 'rosemary',
-    'thyme', 'tomato', 'zucchini', 'pepper', 'capers', 'pasta', 'spaghetti', 'farro',
-    'couscous', 'quinoa', 'white bean', 'cannellini', 'tuna', 'shrimp', 'wine', 'vinegar',
+    /\bolives\b/i, /\boil, olive\b/i, /\bcheese, feta\b/i, /\bcheese, mozzarella\b/i,
+    /\bcheese, parmesan\b/i, /\bcheese, ricotta\b/i, /\bsardine\b/i,
+    /\banchovy\b/i, /\bartichokes\b/i, /\bfigs\b/i, /\boregano\b/i,
+    /\bbasil\b/i, /\brosemary\b/i, /\bthyme\b/i, /\bzucchini\b/i,
+    /\bcapers\b/i, /\bspaghetti\b/i, /\bpasta\b/i, /\bcouscous\b/i,
+    /\blamb, domestic\b/i,
   ],
   middle_eastern: [
-    'tahini', 'bulgur', 'couscous', 'falafel', 'hummus', 'pita', 'pomegranate', 'date',
-    'fig', 'pistachio', 'almond', 'walnut', 'lamb', 'mutton', 'chickpea', 'fava',
-    'parsley', 'mint', 'sumac', 'coriander', 'cumin', 'cinnamon', 'eggplant', 'yogurt',
-    'honey', 'apricot', 'raisin', 'sesame', 'barley', 'wheat', 'olive',
+    /\btahini\b/i, /\bhummus\b/i, /\bbulgur\b/i, /\bfalafel\b/i, /\bpomegranate\b/i,
+    /\bdates\b/i, /\bwalnuts\b/i, /\balmonds\b/i, /\bparsley\b/i, /\bspearmint\b/i,
+    /\bfava\b/i, /\bbroadbeans\b/i, /\bapricots\b/i, /\braisins\b/i, /\bhoney\b/i,
+    /\bbarley\b/i,
   ],
   latin_american: [
-    'black bean', 'pinto', 'kidney', 'tortilla', 'masa', 'cornmeal', 'hominy', 'plantain',
-    'avocado', 'guacamole', 'salsa', 'jalapeno', 'cilantro', 'lime', 'mango', 'papaya',
-    'guava', 'pineapple', 'yuca', 'cassava', 'sweet potato', 'squash', 'chayote', 'chorizo',
-    'queso', 'cotija', 'cocoa', 'chocolate', 'chili', 'tomato', 'rice', 'pork', 'beef',
+    /\bbeans, black\b/i, /\bbeans, pinto\b/i, /\bbeans, kidney\b/i, /\btortillas\b/i,
+    /\bcornmeal\b/i, /\bhominy\b/i, /\bplantains\b/i, /\bavocados\b/i,
+    /\bcilantro\b/i, /\blimes\b/i, /\bpapayas\b/i, /\bguavas\b/i,
+    /\bpineapple\b/i, /\bcassava\b/i, /\bchayote\b/i, /\bqueso\b/i,
+    /\bpeppers, jalapeno\b/i, /\bsalsa\b/i,
   ],
   us_western: [
-    'oat', 'cheddar', 'turkey', 'bacon', 'ham', 'bagel', 'muffin', 'pancake', 'waffle',
-    'peanut butter', 'cranberry', 'blueberry', 'strawberry', 'apple', 'potato', 'broccoli',
-    'corn', 'bison', 'salmon', 'steak', 'ground beef', 'chicken', 'cottage cheese', 'whey',
-    'pretzel', 'cracker', 'bread', 'granola', 'maple', 'pecan', 'walnut',
+    /\bcereals, oats\b/i, /\bcheese, cheddar\b/i, /\bturkey, whole\b/i,
+    /\bbacon\b/i, /\bpeanut butter\b/i, /\bblueberries\b/i, /\bstrawberries\b/i,
+    /\bcranberries\b/i, /\bapples, raw\b/i, /\bsweet potato\b/i, /\bbroccoli\b/i,
+    /\basparagus\b/i, /\bbison\b/i, /\bsalmon, atlantic\b/i, /\bground, 90% lean\b/i,
+    /\bchicken, broilers or fryers, breast\b/i, /\bbread, whole-wheat\b/i,
+    /\bbutter, without salt\b/i, /\byogurt, greek\b/i,
   ],
 };
 
+// Curated word-boundary alias rules (never attach "roti" to rotisserie, or "dahi" to candy)
 const ALIAS_RULES = [
-  [/flatbread|pita|chapati|roti|tortilla/i, 'roti chapati flatbread'],
-  [/lentil|split pea/i, 'dal dhal lentils'],
-  [/yogurt/i, 'dahi curd yogurt'],
-  [/butter oil|clarified/i, 'ghee clarified butter'],
-  [/rice, white|basmati|jasmine/i, 'chawal bhaat rice'],
-  [/chickpeas|garbanzo/i, 'chana chole chickpeas'],
-  [/cheese, cottage|paneer/i, 'paneer cottage cheese'],
-  [/egg, whole/i, 'anda egg eggs'],
-  [/chicken, broilers or fryers, breast/i, 'murgh chicken breast'],
-  [/potatoes/i, 'aloo potato potatoes'],
-  [/onions/i, 'pyaz onion onions'],
-  [/tomatoes/i, 'tamatar tomato tomatoes'],
-  [/spinach/i, 'palak spinach'],
-  [/tofu/i, 'bean curd tofu'],
-  [/oats/i, 'oatmeal rolled oats'],
+  [/^(?:bread, pita|tortillas, ready-to-bake.*whole wheat)/i, 'roti chapati flatbread'],
+  [/^lentils, mature seeds/i, 'dal dhal lentils'],
+  [/^yogurt, (?:plain|greek)/i, 'dahi curd yogurt'],
+  [/clarified butter \(ghee\)|butter oil/i, 'ghee clarified butter'],
+  [/^rice, white,/i, 'chawal bhaat rice'],
+  [/^chickpeas \(garbanzo/i, 'chana chole chickpeas'],
+  [/^cheese, (?:fresh, queso fresco|white, queso blanco)/i, 'paneer fresh cheese'],
+  [/^egg, whole,/i, 'anda egg eggs'],
+  [/^chicken, broilers or fryers, breast/i, 'murgh chicken breast'],
+  [/^potatoes,/i, 'aloo potato potatoes'],
+  [/^onions, raw$/i, 'pyaz onion onions'],
+  [/^tomatoes, red, ripe/i, 'tamatar tomato tomatoes'],
+  [/^spinach,/i, 'palak spinach'],
+  [/^tofu,/i, 'bean curd tofu'],
+  [/^cereals, oats,/i, 'oatmeal rolled oats'],
 ];
 
 function parseCsvLine(line) {
@@ -150,7 +172,6 @@ function findSrCsvDir() {
 function ensureUsdaCsvs() {
   let dir = findSrCsvDir();
   if (dir) return dir;
-
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const zipPath = path.join(CACHE_DIR, 'sr_legacy.zip');
   if (!fs.existsSync(zipPath)) {
@@ -187,15 +208,18 @@ function verifyDatabase(dbPath) {
   const dishes = db.prepare(`SELECT * FROM dishes`).all();
 
   if (foods.length === 0) throw new Error('foods table is empty');
+  if (dishes.length === 0) throw new Error('dishes table is empty');
 
   const idSet = new Set();
   const nameSet = new Set();
+  const foodById = new Map();
   const packCounts = { core: 0 };
   for (const p of REGION_PACKS) packCounts[p] = 0;
 
   for (const f of foods) {
     if (idSet.has(f.id)) throw new Error(`Duplicate food id: ${f.id}`);
     idSet.add(f.id);
+    foodById.set(f.id, f);
 
     const normName = String(f.name).trim().toLowerCase();
     if (nameSet.has(normName)) throw new Error(`Duplicate food name: ${f.name}`);
@@ -220,9 +244,9 @@ function verifyDatabase(dbPath) {
     const isAlcohol = /beer|wine|whiskey|vodka|rum|gin|tequila|liqueur|brandy|alcohol/i.test(f.name);
     if (!isAlcohol && f.per_100g_kcal >= 40) {
       const diff = Math.abs(f.per_100g_kcal - expected) / Math.max(f.per_100g_kcal, 1);
-      if (diff > 0.15) {
+      if (diff > 0.12) {
         throw new Error(
-          `Energy check failed (>15%) on ${f.id} (${f.name}): kcal=${f.per_100g_kcal}, expected=${expected.toFixed(1)}`
+          `Energy check failed (>12%) on ${f.id} (${f.name}): kcal=${f.per_100g_kcal}, expected=${expected.toFixed(1)}`
         );
       }
     }
@@ -232,16 +256,57 @@ function verifyDatabase(dbPath) {
     }
   }
 
-  if (packCounts.core < 1500) {
-    throw new Error(`Core pack count ${packCounts.core} < 1500`);
-  }
-  for (const p of REGION_PACKS) {
-    if (packCounts[p] < 300) {
-      throw new Error(`Region pack ${p} count ${packCounts[p]} < 300`);
+  // Verify dishes: unique names, >=3 ingredients, cooked_yield_g, <=330 kcal/100g, plausibility, 12% kcal
+  const dishNameSet = new Set();
+  const dishDefById = new Map(CURATED_DISHES.map((d) => [d.id, d]));
+
+  for (const d of dishes) {
+    const normDish = String(d.name).trim().toLowerCase();
+    if (dishNameSet.has(normDish)) throw new Error(`Duplicate dish name: ${d.name}`);
+    dishNameSet.add(normDish);
+
+    if (d.total_grams <= 0 || d.serving_g <= 0) {
+      throw new Error(`Dish ${d.name} missing stated cooked yield`);
+    }
+    if (d.per_100g_kcal > 330) {
+      throw new Error(`Cooked dish ${d.name} exceeds 330 kcal/100g: ${d.per_100g_kcal}`);
+    }
+    const dExpected = 4 * d.per_100g_protein + 4 * d.per_100g_carb + 9 * d.per_100g_fat;
+    if (d.per_100g_kcal >= 40) {
+      const diff = Math.abs(d.per_100g_kcal - dExpected) / Math.max(d.per_100g_kcal, 1);
+      if (diff > 0.12) {
+        throw new Error(`Dish energy check (>12%) failed on ${d.name}: kcal=${d.per_100g_kcal}, expected=${dExpected.toFixed(1)}`);
+      }
+    }
+
+    const ings = db.prepare(`SELECT * FROM dish_ingredients WHERE dish_id = ?`).all(d.id);
+    if (ings.length < 3) {
+      throw new Error(`Dish ${d.name} has ${ings.length} ingredients (< 3)`);
+    }
+    for (const ing of ings) {
+      if (!foodById.has(ing.food_id)) {
+        throw new Error(`Dish ${d.name} has unresolved ingredient ${ing.food_id}`);
+      }
+    }
+
+    const def = dishDefById.get(d.id);
+    if (def?.plausibility) {
+      const servingKcal = (d.per_100g_kcal * d.serving_g) / 100;
+      if (servingKcal < def.plausibility.minKcal || servingKcal > def.plausibility.maxKcal) {
+        throw new Error(
+          `Dish ${d.name} serving kcal ${servingKcal.toFixed(1)} outside plausibility [${def.plausibility.minKcal}, ${def.plausibility.maxKcal}]`
+        );
+      }
     }
   }
-  if (dishes.length < 150) {
-    throw new Error(`Dishes count ${dishes.length} < 150`);
+
+  if (packCounts.core < 1000) {
+    throw new Error(`Core pack count ${packCounts.core} < 1000`);
+  }
+  for (const p of REGION_PACKS) {
+    if (packCounts[p] < 20) {
+      throw new Error(`Curated region pack ${p} count ${packCounts[p]} < 20`);
+    }
   }
 
   db.close();
@@ -302,14 +367,22 @@ function buildFoodDb() {
     }
   });
 
-  const allValid = [];
+  // Collect required dish FDC IDs so they are always included even if name > 90 chars
+  const requiredFdcIds = new Set();
+  for (const dish of CURATED_DISHES) {
+    for (const ing of dish.ingredients) {
+      requiredFdcIds.add(ing.fdcId);
+    }
+  }
+
+  const allByFdc = new Map();
   const seenNames = new Set();
 
   readCsvRows(path.join(csvDir, 'food.csv'), (r) => {
     const desc = (r.description || '').trim();
-    if (!desc || desc.length > 90) return;
-    // Skip baby foods / restaurant branded clutter for cleaner core/region curation
-    if (/babyfood|infant formula/i.test(desc)) return;
+    if (!desc) return;
+    const isRequired = requiredFdcIds.has(r.fdc_id);
+    if (!isRequired && (desc.length > 90 || JUNK_DENY_RE.test(desc))) return;
     const norm = desc.toLowerCase();
     if (seenNames.has(norm)) return;
 
@@ -321,11 +394,11 @@ function buildFoodDb() {
     const fat = Math.round(nut.fat * 10) / 10;
     if (kcal > 950 || protein + carb + fat > 105) return;
 
-    // Enforce strict 15% energy gate during ingestion (alcohol excepted)
+    // Enforce strict 12% energy gate during ingestion (alcohol excepted)
     const expected = 4 * protein + 4 * carb + 9 * fat;
     if (nut.alcohol === 0 && kcal >= 40) {
       const diff = Math.abs(kcal - expected) / Math.max(kcal, 1);
-      if (diff > 0.15) return;
+      if (diff > 0.12) return;
     }
 
     seenNames.add(norm);
@@ -340,7 +413,7 @@ function buildFoodDb() {
       }
     }
 
-    allValid.push({
+    allByFdc.set(r.fdc_id, {
       id: `fdc_${r.fdc_id}`,
       fdcId: r.fdc_id,
       name: desc,
@@ -356,112 +429,85 @@ function buildFoodDb() {
     });
   });
 
-  // Allocate foods to 6 region packs (>=300 each) and core (>=1500)
-  const packBuckets = new Map();
-  for (const p of REGION_PACKS) packBuckets.set(p, []);
-  const coreBucket = [];
+  // Explicitly assign genuinely relevant foods to regional packs (no arbitrary bucketing)
+  const curatedFoods = [];
   const usedIds = new Set();
 
-  // First pass: assign keyword-matching foods into each region pack up to 340
   for (const pack of REGION_PACKS) {
-    const kws = PACK_KEYWORDS[pack];
-    const bucket = packBuckets.get(pack);
-    for (const f of allValid) {
-      if (bucket.length >= 340) break;
-      if (usedIds.has(f.id)) continue;
-      const lower = f.name.toLowerCase();
-      if (kws.some((kw) => lower.includes(kw))) {
-        bucket.push({ ...f, pack_id: pack });
-        usedIds.add(f.id);
+    const rules = PACK_RULES[pack];
+    for (const f of allByFdc.values()) {
+      if (usedIds.has(f.fdcId)) continue;
+      if (rules.some((re) => re.test(f.name))) {
+        curatedFoods.push({ ...f, pack_id: pack });
+        usedIds.add(f.fdcId);
       }
     }
   }
 
-  // Second pass: top up any region pack < 310 from remaining valid foods if needed
-  for (const pack of REGION_PACKS) {
-    const bucket = packBuckets.get(pack);
-    for (const f of allValid) {
-      if (bucket.length >= 310) break;
-      if (usedIds.has(f.id)) continue;
-      bucket.push({ ...f, pack_id: pack });
-      usedIds.add(f.id);
+  // Ensure every required dish ingredient is present (assign to core if not already in a pack)
+  for (const fdcId of requiredFdcIds) {
+    const f = allByFdc.get(fdcId);
+    if (!f) {
+      throw new Error(`Required dish ingredient fdcId=${fdcId} not found or failed quality gate`);
+    }
+    if (!usedIds.has(fdcId)) {
+      curatedFoods.push({ ...f, pack_id: 'core' });
+      usedIds.add(fdcId);
     }
   }
 
-  // Third pass: fill core with ~1,650 common foods
-  for (const f of allValid) {
-    if (coreBucket.length >= 1650) break;
-    if (usedIds.has(f.id)) continue;
-    coreBucket.push({ ...f, pack_id: 'core' });
-    usedIds.add(f.id);
+  // Fill core pack with up to 1,650 clean whole/everyday foods
+  let coreCount = curatedFoods.filter((x) => x.pack_id === 'core').length;
+  for (const f of allByFdc.values()) {
+    if (coreCount >= 1650) break;
+    if (usedIds.has(f.fdcId)) continue;
+    curatedFoods.push({ ...f, pack_id: 'core' });
+    usedIds.add(f.fdcId);
+    coreCount++;
   }
 
-  const curatedFoods = [...coreBucket, ...REGION_PACKS.flatMap((p) => packBuckets.get(p))];
-
-  // Build 160+ ingredient-computed dishes from curated foods (no invented macros)
-  const findFood = (kw) =>
-    curatedFoods.find((f) => f.name.toLowerCase().includes(kw.toLowerCase())) ?? curatedFoods[0];
-
-  const baseTemplates = [
-    ['Chicken & Rice Bowl', 'us_western', [['chicken', 150], ['rice', 180], ['broccoli', 80]]],
-    ['Oatmeal with Banana & Peanut Butter', 'us_western', [['oat', 60], ['banana', 100], ['peanut butter', 20]]],
-    ['Scrambled Eggs & Whole Wheat Toast', 'us_western', [['egg', 120], ['bread, whole-wheat', 60], ['butter', 10]]],
-    ['Turkey & Cheese Sandwich', 'us_western', [['turkey', 100], ['bread', 70], ['cheddar', 30]]],
-    ['Greek Yogurt Berry Parfait', 'us_western', [['yogurt, greek', 170], ['blueberry', 60], ['almond', 15]]],
-    ['Salmon, Sweet Potato & Asparagus', 'us_western', [['salmon', 160], ['sweet potato', 150], ['asparagus', 90]]],
-    ['Dal & Roti Plate', 'south_asian', [['lentil', 180], ['flatbread', 80], ['ghee', 8]]],
-    ['Spiced Chickpea Curry & Basmati Rice', 'south_asian', [['chickpea', 160], ['rice', 180], ['tomato', 70]]],
-    ['Paneer & Spinach (Palak Paneer)', 'south_asian', [['cottage cheese', 130], ['spinach', 150], ['butter', 10]]],
-    ['Egg Bhurji & Roti', 'south_asian', [['egg', 120], ['onion', 50], ['flatbread', 70]]],
-    ['Curd Rice Bowl', 'south_asian', [['rice', 180], ['yogurt', 120], ['cucumber', 60]]],
-    ['Tofu & Broccoli Stir-Fry with Rice', 'east_asian', [['tofu', 160], ['broccoli', 120], ['rice', 160]]],
-    ['Salmon Teriyaki Rice Bowl', 'east_asian', [['salmon', 150], ['rice', 180], ['scallion', 20]]],
-    ['Edamame & Noodle Bowl', 'east_asian', [['edamame', 100], ['noodle', 160], ['sesame', 8]]],
-    ['Duck & Bok Choy Plate', 'east_asian', [['duck', 140], ['bok choy', 150], ['rice', 150]]],
-    ['Greek Feta & Olive Salad', 'mediterranean', [['tomato', 150], ['cucumber', 120], ['feta', 50], ['olive oil', 12]]],
-    ['Grilled Lamb & Couscous', 'mediterranean', [['lamb', 150], ['couscous', 160], ['zucchini', 100]]],
-    ['Sardines on Pita with Tomato', 'mediterranean', [['sardine', 110], ['pita', 70], ['tomato', 80]]],
-    ['Hummus, Pita & Cucumber Plate', 'middle_eastern', [['hummus', 120], ['pita', 80], ['cucumber', 100]]],
-    ['Lamb & Bulgur Pilaf', 'middle_eastern', [['lamb', 140], ['bulgur', 160], ['parsley', 20]]],
-    ['Dates, Walnuts & Yogurt Snack', 'middle_eastern', [['date', 50], ['walnut', 25], ['yogurt', 140]]],
-    ['Black Bean & Rice Bowl', 'latin_american', [['black bean', 160], ['rice', 180], ['avocado', 60]]],
-    ['Chicken Fajita Tortilla Wrap', 'latin_american', [['chicken', 140], ['tortilla', 80], ['pepper', 80]]],
-    ['Beef, Plantain & Salsa Plate', 'latin_american', [['beef', 140], ['plantain', 130], ['tomato', 70]]],
-  ];
-
-  const suffixes = ['Regular', 'High-Protein (+50%)', 'Light Portion (70%)', 'Post-Workout', 'Lunch Box', 'Meal Prep', 'Family Style'];
+  // Build curated dishes strictly by explicit fdcId (NO fuzzy matching, NO suffix padding)
   const dishes = [];
-  let dishIdx = 0;
-
-  for (let sIdx = 0; sIdx < suffixes.length; sIdx++) {
-    const scale = sIdx === 1 ? 1.5 : sIdx === 2 ? 0.7 : 1 + sIdx * 0.05;
-    for (const [title, packId, specs] of baseTemplates) {
-      dishIdx += 1;
-      const name = sIdx === 0 ? title : `${title} — ${suffixes[sIdx]}`;
-      const ingredients = specs.map(([kw, g]) => {
-        const food = findFood(kw);
-        return { food, grams: Math.max(5, Math.round(g * scale)) };
-      });
-      const totalGrams = ingredients.reduce((a, b) => a + b.grams, 0);
-      const totKcal = ingredients.reduce((a, b) => a + (b.food.kcal * b.grams) / 100, 0);
-      const totP = ingredients.reduce((a, b) => a + (b.food.protein * b.grams) / 100, 0);
-      const totC = ingredients.reduce((a, b) => a + (b.food.carb * b.grams) / 100, 0);
-      const totF = ingredients.reduce((a, b) => a + (b.food.fat * b.grams) / 100, 0);
-
-      dishes.push({
-        id: `dish_${dishIdx}`,
-        name,
-        pack_id: packId,
-        aliases: title.toLowerCase(),
-        total_grams: totalGrams,
-        per_100g_kcal: Math.round((totKcal / totalGrams) * 1000) / 10,
-        per_100g_protein: Math.round((totP / totalGrams) * 1000) / 10,
-        per_100g_carb: Math.round((totC / totalGrams) * 1000) / 10,
-        per_100g_fat: Math.round((totF / totalGrams) * 1000) / 10,
-        serving_g: totalGrams,
-        ingredients,
-      });
+  for (const def of CURATED_DISHES) {
+    if (!def.ingredients || def.ingredients.length < 3) {
+      throw new Error(`Dish ${def.name} must have at least 3 ingredients`);
     }
+    if (!def.cooked_yield_g || def.cooked_yield_g <= 0) {
+      throw new Error(`Dish ${def.name} must have a positive cooked_yield_g`);
+    }
+
+    const resolvedIngredients = def.ingredients.map((ing) => {
+      const food = allByFdc.get(ing.fdcId);
+      if (!food) {
+        throw new Error(`Unresolved ingredient fdcId=${ing.fdcId} in dish "${def.name}"`);
+      }
+      if (!ing.allowDenyList && DISH_INGREDIENT_DENY_RE.test(food.name)) {
+        throw new Error(
+          `Deny-listed ingredient "${food.name}" (${ing.fdcId}) in dish "${def.name}" without allowDenyList`
+        );
+      }
+      return { food, grams: ing.grams };
+    });
+
+    const totKcal = resolvedIngredients.reduce((a, b) => a + (b.food.kcal * b.grams) / 100, 0);
+    const totP = resolvedIngredients.reduce((a, b) => a + (b.food.protein * b.grams) / 100, 0);
+    const totC = resolvedIngredients.reduce((a, b) => a + (b.food.carb * b.grams) / 100, 0);
+    const totF = resolvedIngredients.reduce((a, b) => a + (b.food.fat * b.grams) / 100, 0);
+    const yieldG = def.cooked_yield_g;
+
+    dishes.push({
+      id: def.id,
+      name: def.name,
+      pack_id: def.pack_id,
+      aliases: def.aliases,
+      total_grams: yieldG,
+      per_100g_kcal: Math.round((totKcal / yieldG) * 1000) / 10,
+      per_100g_protein: Math.round((totP / yieldG) * 1000) / 10,
+      per_100g_carb: Math.round((totC / yieldG) * 1000) / 10,
+      per_100g_fat: Math.round((totF / yieldG) * 1000) / 10,
+      serving_g: yieldG,
+      ingredients: resolvedIngredients,
+    });
   }
 
   fs.mkdirSync(path.dirname(OUT_DB), { recursive: true });
@@ -519,14 +565,6 @@ function buildFoodDb() {
     CREATE INDEX idx_dish_ing_dish ON dish_ingredients(dish_id);
   `);
 
-  let hasFts5 = false;
-  try {
-    db.exec(`CREATE VIRTUAL TABLE foods_fts USING fts5(id UNINDEXED, name, aliases, category, pack_id UNINDEXED);`);
-    hasFts5 = true;
-  } catch {
-    console.warn('FTS5 not available in build SQLite; skipping FTS table.');
-  }
-
   const insertFood = db.prepare(
     `INSERT INTO foods (id, name, brand, barcode, pack_id, category, aliases, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, serving_g, source, source_id, confidence)
      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'usda_fdc', ?, 'high')`
@@ -534,9 +572,6 @@ function buildFoodDb() {
   const insertServing = db.prepare(
     `INSERT INTO servings (id, food_id, label, grams) VALUES (?, ?, ?, ?)`
   );
-  const insertFts = hasFts5
-    ? db.prepare(`INSERT INTO foods_fts (id, name, aliases, category, pack_id) VALUES (?, ?, ?, ?, ?)`)
-    : null;
 
   db.exec('BEGIN');
   let srvSeq = 0;
@@ -555,9 +590,6 @@ function buildFoodDb() {
       f.serving_g,
       f.fdcId
     );
-    if (insertFts) {
-      insertFts.run(f.id, f.name, f.aliases, f.category, f.pack_id);
-    }
     for (const p of f.portions) {
       srvSeq += 1;
       insertServing.run(`srv_${srvSeq}`, f.id, p.label, p.grams);
