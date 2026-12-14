@@ -23,6 +23,7 @@ jobs:
       - run: node --experimental-strip-types --test apps/mobile/test/sqlite-focus.test.mjs
       - run: node --experimental-strip-types --test apps/mobile/test/away-detection.test.mjs
       - run: node --experimental-strip-types --test apps/mobile/test/sqlite-food-v2.test.mjs
+      - run: node --experimental-strip-types --test apps/mobile/test/sqlite-fitness.test.mjs
       - run: node scripts/build-food-db.mjs --verify-only
       - run: pnpm --filter @pulselife/domain typecheck
       - run: pnpm --filter @pulselife/mobile typecheck

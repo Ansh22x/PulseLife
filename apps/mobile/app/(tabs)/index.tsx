@@ -29,8 +29,7 @@ import {
   toggleTodoLocal,
 } from '../../lib/sqlite';
 import {
-  getActivePlanLocal,
-  getNextPlanDayLocal,
+  getPinnedRoutineLocal,
   getWeightTrendLocal,
   hasWeighInOn,
   hasWorkoutOn,
@@ -41,9 +40,9 @@ import { useTodayRollover } from '../../lib/useTodayRollover';
 import { useProfile } from '../../lib/profile-context';
 import { getDailyRemindersEnabled, toggleDailyReminders } from '../../lib/notifications';
 
-function loadNextPlanDay(goal: Goal): string {
-  const plan = getActivePlanLocal(goal);
-  return getNextPlanDayLocal(plan).day?.label ?? 'Rest day';
+function loadNextPlanDay(_goal: Goal): string {
+  const pinned = getPinnedRoutineLocal();
+  return pinned ? pinned.name : 'Log a workout';
 }
 
 export default function TodayScreen() {
