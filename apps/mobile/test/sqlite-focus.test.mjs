@@ -4,7 +4,12 @@ import Module, { createRequire } from 'node:module';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
-const domainFocus = { ...require('../../../packages/domain/src/focus.ts'), ...require('../../../packages/domain/src/focus-away.ts') };
+const domainFocus = {
+  ...require('../../../packages/domain/src/focus.ts'),
+  ...require('../../../packages/domain/src/focus-away.ts'),
+  ...require('../../../packages/domain/src/study-analytics.ts'),
+  ...require('../../../packages/domain/src/study-share.ts'),
+};
 
 // Shim expo-sqlite and @pulselife/domain so sqlite-focus.ts loads directly under Node 22 strip-types.
 const originalLoad = Module._load;
@@ -20,29 +25,35 @@ Module._load = function patchedLoad(request, parent, isMain) {
 const {
   addManualFocusSessionLocal,
   beginInterruptionLocal,
+  buildMyWeekShareCodeLocal,
   clearFocusDataLocal,
   closeStaleInterruptionsLocal,
-  deleteInterruptionLocal,
-  endOpenInterruptionLocal,
-  getInterruptionCountsLocal,
-  getInterruptionSummaryLocal,
-  getOpenInterruptionLocal,
-  listInterruptionsLocal,
-  setInterruptionExcusedLocal,
   createStudySubjectLocal,
   deleteFocusSessionLocal,
+  deleteFriendLocal,
+  deleteInterruptionLocal,
+  endOpenInterruptionLocal,
   ensureFocusSchema,
   finishFocusSessionLocal,
   getActiveOrPausedFocusSessionLocal,
   getFocusSettingsLocal,
   getFocusStatsLocal,
+  getInterruptionCountsLocal,
+  getInterruptionSummaryLocal,
+  getOpenInterruptionLocal,
+  getPeakStudyAnalyticsLocal,
+  getPersonalRecordsLocal,
+  importFriendShareCodeLocal,
   listFocusSessionsLocal,
+  listFriendsLocal,
+  listInterruptionsLocal,
   listStudySubjectsLocal,
   pauseFocusSessionLocal,
   resumeFocusSessionLocal,
   saveFocusSettingsLocal,
   setFocusDbForTest,
   setFocusDomainForTest,
+  setInterruptionExcusedLocal,
   startFocusSessionLocal,
   updateFocusSessionLocal,
   updateStudySubjectLocal,
@@ -300,4 +311,75 @@ test('deleting a session or clearing data removes its interruptions', () => {
   const r = beginInterruptionLocal({ sessionId: c.id, cause: 'left_app' });
   deleteInterruptionLocal(r.id);
   assert.equal(listInterruptionsLocal(c.id).length, 0);
+});
+
+test('Phase 3: study_friends import/list/delete and validation rejects malformed codes', () => {
+  const db = createTestDb();
+  setFocusDbForTest(db);
+  ensureFocusSchema();
+
+  assert.throws(() => importFriendShareCodeLocal('bad-code'), /prefix|format/i);
+  assert.throws(() => importFriendShareCodeLocal('PLW1:not-base64!!!'), /malformed/i);
+
+  const validCode = domainFocus.encodeFriendShareCode({
+    name: 'Aarav',
+    weekOf: '2026-04-12',
+    weekMin: 420,
+    streak: 9,
+    avgFocusScore: 94,
+    subjects: ['Physics', 'Calculus'],
+  });
+  const saved = importFriendShareCodeLocal(validCode);
+  assert.equal(saved.name, 'Aarav');
+  assert.equal(saved.weekMin, 420);
+  assert.equal(saved.streak, 9);
+  assert.deepEqual(saved.subjects, ['Physics', 'Calculus']);
+
+  const friends = listFriendsLocal();
+  assert.equal(friends.length, 1);
+  assert.equal(friends[0].id, saved.id);
+
+  deleteFriendLocal(saved.id);
+  assert.equal(listFriendsLocal().length, 0);
+});
+
+test('Phase 3: peak analytics, personal records, and share code generation from sessions', () => {
+  const db = createTestDb();
+  setFocusDbForTest(db);
+  ensureFocusSchema();
+
+  const math = createStudySubjectLocal({ name: 'Math', color: '#22c55e', dailyGoalMin: 60 });
+  // Create 7 days of study sessions ending 2026-04-12
+  for (let i = 0; i < 7; i++) {
+    const day = String(6 + i).padStart(2, '0');
+    addManualFocusSessionLocal({
+      kind: 'study',
+      subjectId: math.id,
+      startedAtIso: new Date(`2026-04-${day}T09:00:00`).toISOString(),
+      durationMin: 90,
+      note: `Day ${i + 1}`,
+    });
+  }
+
+  const peak = getPeakStudyAnalyticsLocal(30, '2026-04-12', new Date('2026-04-12T23:00:00').getTime());
+  assert.equal(peak.hasEnoughData, true);
+  assert.equal(peak.activeDaysCount, 7);
+  assert.ok(peak.bestHour && (peak.bestHour.hour === 9 || peak.bestHour.hour === 10));
+  assert.ok(peak.goldenWindow);
+
+  const prs = getPersonalRecordsLocal(new Date('2026-04-12T23:00:00').getTime());
+  assert.ok(prs.longestSession && prs.longestSession.minutes === 90);
+  assert.ok(prs.bestDay && prs.bestDay.minutes === 90);
+  assert.equal(prs.longestStreak, 7);
+  assert.ok(prs.mostStudiedSubject && prs.mostStudiedSubject.name === 'Math');
+
+  const code = buildMyWeekShareCodeLocal('Ansh', true, '2026-04-12', new Date('2026-04-12T23:00:00').getTime());
+  const parsed = domainFocus.parseFriendShareCode(code);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.data.name, 'Ansh');
+    assert.equal(parsed.data.weekMin, 630);
+    assert.equal(parsed.data.streak, 7);
+    assert.deepEqual(parsed.data.subjects, ['Math']);
+  }
 });

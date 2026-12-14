@@ -6,6 +6,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -15,6 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import SegmentedControl from '@react-native-segmented-control/segmented-control';
@@ -29,6 +31,8 @@ import {
   InterruptionRecord,
   summarizeInterruptions,
   FocusStatsSummary,
+  PeakStudyAnalytics,
+  PersonalRecordsSummary,
   PomodoroPlanStep,
   StudySubjectRecord,
 } from '@pulselife/domain';
@@ -42,9 +46,11 @@ import {
 import {
   addManualFocusSessionLocal,
   awayOptionsFromSettings,
+  buildMyWeekShareCodeLocal,
   closeStaleInterruptionsLocal,
   createStudySubjectLocal,
   deleteFocusSessionLocal,
+  deleteFriendLocal,
   finishFocusSessionLocal,
   FocusSettingsRecord,
   getActiveOrPausedFocusSessionLocal,
@@ -52,7 +58,11 @@ import {
   getFocusStatsLocal,
   getInterruptionCountsLocal,
   getInterruptionSummaryLocal,
+  getPeakStudyAnalyticsLocal,
+  getPersonalRecordsLocal,
+  importFriendShareCodeLocal,
   listFocusSessionsLocal,
+  listFriendsLocal,
   listInterruptionsLocal,
   listStudySubjectsLocal,
   pauseFocusSessionLocal,
@@ -60,6 +70,7 @@ import {
   saveFocusSettingsLocal,
   setInterruptionExcusedLocal,
   startFocusSessionLocal,
+  StudyFriendRecord,
   updateFocusSessionLocal,
   updateStudySubjectLocal,
 } from '../../lib/sqlite-focus';
@@ -169,6 +180,24 @@ export default function FocusScreen() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
 
+  // Phase 3: Peak Hours, Personal Records & Offline Friends
+  const [peakDaysWindow, setPeakDaysWindow] = useState<30 | 90>(30);
+  const [peakAnalytics, setPeakAnalytics] = useState<PeakStudyAnalytics>(() =>
+    getPeakStudyAnalyticsLocal(30, getTodayDateStr())
+  );
+  const [personalRecords, setPersonalRecords] = useState<PersonalRecordsSummary>(() =>
+    getPersonalRecordsLocal()
+  );
+  const [friends, setFriends] = useState<StudyFriendRecord[]>(() => listFriendsLocal());
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareDisplayName, setShareDisplayName] = useState('Me');
+  const [shareIncludeSubjects, setShareIncludeSubjects] = useState(false);
+  const [generatedCode, setGeneratedCode] = useState('');
+  const [addFriendModalOpen, setAddFriendModalOpen] = useState(false);
+  const [friendCodeInput, setFriendCodeInput] = useState('');
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+
   activeSessionRef.current = activeSession;
   settingsRef.current = settings;
 
@@ -184,10 +213,13 @@ export default function FocusScreen() {
     setSessions(listFocusSessionsLocal(50));
     setStats(getFocusStatsLocal(getTodayDateStr()));
     setSettings(getFocusSettingsLocal());
+    setPeakAnalytics(getPeakStudyAnalyticsLocal(peakDaysWindow, getTodayDateStr()));
+    setPersonalRecords(getPersonalRecordsLocal());
+    setFriends(listFriendsLocal());
     if (activeList.length > 0 && !activeList.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(activeList[0].id);
     }
-  }, [selectedSubjectId]);
+  }, [selectedSubjectId, peakDaysWindow]);
 
   const refreshCapabilities = useCallback(async (): Promise<InterruptionCapabilities> => {
     const c = await getInterruptionCapabilities();
@@ -1117,6 +1149,298 @@ export default function FocusScreen() {
                 })
               )}
             </View>
+
+            {/* Peak Study Hours & 7x24 Heatmap */}
+            <View style={styles.card}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.kicker}>PEAK STUDY HOURS</Text>
+                <View style={styles.rowGap}>
+                  {([30, 90] as const).map((w) => (
+                    <Pressable
+                      key={w}
+                      onPress={() => {
+                        setPeakDaysWindow(w);
+                        setPeakAnalytics(getPeakStudyAnalyticsLocal(w, getTodayDateStr()));
+                      }}
+                      style={[
+                        styles.windowPill,
+                        peakDaysWindow === w && styles.windowPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.windowPillText,
+                          peakDaysWindow === w && styles.windowPillTextActive,
+                        ]}
+                      >
+                        {w}d
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              {!peakAnalytics.hasEnoughData ? (
+                <Text style={styles.subHint}>
+                  Need 7 days of data ({peakAnalytics.activeDaysCount}/7 active days in the last{' '}
+                  {peakDaysWindow} days). Keep logging sessions to unlock your peak hour, best
+                  weekday, and golden window.
+                </Text>
+              ) : (
+                <>
+                  <View style={styles.wrapRow}>
+                    {peakAnalytics.bestHour && (
+                      <View style={styles.insightChip}>
+                        <Text style={styles.insightLabel}>BEST HOUR</Text>
+                        <Text style={styles.insightVal}>
+                          {String(peakAnalytics.bestHour.hour).padStart(2, '0')}:00
+                        </Text>
+                        <Text style={styles.subHint}>{peakAnalytics.bestHour.totalMin}m</Text>
+                      </View>
+                    )}
+                    {peakAnalytics.bestWeekday && (
+                      <View style={styles.insightChip}>
+                        <Text style={styles.insightLabel}>BEST WEEKDAY</Text>
+                        <Text style={styles.insightVal}>{peakAnalytics.bestWeekday.label}</Text>
+                        <Text style={styles.subHint}>{peakAnalytics.bestWeekday.totalMin}m</Text>
+                      </View>
+                    )}
+                    {peakAnalytics.goldenWindow && (
+                      <View style={styles.insightChip}>
+                        <Text style={styles.insightLabel}>GOLDEN WINDOW</Text>
+                        <Text style={styles.insightVal}>
+                          {String(peakAnalytics.goldenWindow.startHour).padStart(2, '0')}:00–
+                          {String(peakAnalytics.goldenWindow.endHour % 24).padStart(2, '0')}:00
+                        </Text>
+                        <Text style={styles.subHint}>{peakAnalytics.goldenWindow.totalMin}m</Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* 24h Hour-of-Day Bar Chart */}
+                  {(() => {
+                    const maxH = Math.max(15, ...peakAnalytics.hourBuckets.map((b) => b.totalMin));
+                    return (
+                      <View style={{ gap: 4 }}>
+                        <Text style={styles.subHint}>By hour of day (local time)</Text>
+                        <View style={styles.hourChartRow}>
+                          {peakAnalytics.hourBuckets.map((b) => {
+                            const hPct = b.totalMin > 0 ? Math.max(8, Math.round((b.totalMin / maxH) * 100)) : 0;
+                            return (
+                              <View key={b.hour} style={styles.hourBarCol}>
+                                <View style={styles.hourBarTrack}>
+                                  {hPct > 0 && (
+                                    <View style={[styles.hourBarFill, { height: `${hPct}%` }]} />
+                                  )}
+                                </View>
+                                <Text style={styles.hourBarLabel}>
+                                  {b.hour % 6 === 0 ? String(b.hour) : ''}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })()}
+
+                  {/* 7x24 Weekday x Hour Heatmap */}
+                  {(() => {
+                    const maxCell = Math.max(
+                      10,
+                      ...peakAnalytics.heatmap.flatMap((r) => r.hours)
+                    );
+                    return (
+                      <View style={{ gap: 4 }}>
+                        <Text style={styles.subHint}>Weekday × Hour heatmap (Mon–Sun, 0–23h)</Text>
+                        {peakAnalytics.heatmap.map((row) => (
+                          <View key={row.weekday} style={styles.heatmapRow}>
+                            <Text style={styles.heatmapDayLabel}>{row.label}</Text>
+                            <View style={styles.heatmapCellsRow}>
+                              {row.hours.map((m, hr) => {
+                                const ratio = m / maxCell;
+                                const bg =
+                                  m <= 0
+                                    ? colors.surfaceSubtle
+                                    : ratio < 0.25
+                                      ? 'rgba(79, 70, 229, 0.25)'
+                                      : ratio < 0.5
+                                        ? 'rgba(79, 70, 229, 0.5)'
+                                        : ratio < 0.75
+                                          ? 'rgba(79, 70, 229, 0.75)'
+                                          : colors.brand.indigo;
+                                return (
+                                  <View
+                                    key={hr}
+                                    style={[styles.heatmapCell, { backgroundColor: bg }]}
+                                  />
+                                );
+                              })}
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    );
+                  })()}
+                </>
+              )}
+            </View>
+
+            {/* Personal Records */}
+            <View style={styles.card}>
+              <Text style={styles.kicker}>PERSONAL RECORDS</Text>
+              <View style={styles.prGrid}>
+                <View style={styles.prItem}>
+                  <Text style={styles.prLabel}>Longest Session</Text>
+                  <Text style={styles.prValue}>
+                    {personalRecords.longestSession
+                      ? `${personalRecords.longestSession.minutes}m`
+                      : '—'}
+                  </Text>
+                  <Text style={styles.subHint}>
+                    {personalRecords.longestSession
+                      ? `${personalRecords.longestSession.label} · ${personalRecords.longestSession.dateStr}`
+                      : 'No completed sessions'}
+                  </Text>
+                </View>
+                <View style={styles.prItem}>
+                  <Text style={styles.prLabel}>Best Day</Text>
+                  <Text style={styles.prValue}>
+                    {personalRecords.bestDay ? `${personalRecords.bestDay.minutes}m` : '—'}
+                  </Text>
+                  <Text style={styles.subHint}>
+                    {personalRecords.bestDay ? personalRecords.bestDay.dateStr : '—'}
+                  </Text>
+                </View>
+                <View style={styles.prItem}>
+                  <Text style={styles.prLabel}>Best Week</Text>
+                  <Text style={styles.prValue}>
+                    {personalRecords.bestWeek ? `${personalRecords.bestWeek.minutes}m` : '—'}
+                  </Text>
+                  <Text style={styles.subHint}>
+                    {personalRecords.bestWeek
+                      ? `Week of ${personalRecords.bestWeek.weekStartStr}`
+                      : '—'}
+                  </Text>
+                </View>
+                <View style={styles.prItem}>
+                  <Text style={styles.prLabel}>Longest Streak</Text>
+                  <Text style={styles.prValue}>{personalRecords.longestStreak}d</Text>
+                  <Text style={styles.subHint}>Consecutive active days</Text>
+                </View>
+                <View style={styles.prItem}>
+                  <Text style={styles.prLabel}>Best Focus Score</Text>
+                  <Text style={styles.prValue}>
+                    {personalRecords.bestFocusScore
+                      ? `${personalRecords.bestFocusScore.score}%`
+                      : '—'}
+                  </Text>
+                  <Text style={styles.subHint}>
+                    {personalRecords.bestFocusScore ? personalRecords.bestFocusScore.dateStr : '—'}
+                  </Text>
+                </View>
+                <View style={styles.prItem}>
+                  <Text style={styles.prLabel}>Most-Studied Subject</Text>
+                  <Text style={styles.prValue} numberOfLines={1}>
+                    {personalRecords.mostStudiedSubject
+                      ? personalRecords.mostStudiedSubject.name
+                      : '—'}
+                  </Text>
+                  <Text style={styles.subHint}>
+                    {personalRecords.mostStudiedSubject
+                      ? `${personalRecords.mostStudiedSubject.minutes}m total`
+                      : '—'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Offline Friends Comparison */}
+            <View style={styles.card}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.kicker}>FRIENDS COMPARISON (OFFLINE)</Text>
+              </View>
+              <Text style={styles.subHint}>
+                Self-reported — cannot be verified. Share codes contain only weekly totals (no
+                server, no accounts).
+              </Text>
+              <View style={styles.rowGap}>
+                <Pressable
+                  onPress={() => {
+                    const code = buildMyWeekShareCodeLocal(
+                      shareDisplayName.trim() || 'Me',
+                      shareIncludeSubjects,
+                      getTodayDateStr()
+                    );
+                    setGeneratedCode(code);
+                    setShareModalOpen(true);
+                  }}
+                  style={[styles.smallBtn, { backgroundColor: colors.brand.indigo }]}
+                >
+                  <Text style={styles.smallBtnTextWhite}>Share my week</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setFriendCodeInput('');
+                    setQrScannerOpen(false);
+                    setAddFriendModalOpen(true);
+                  }}
+                  style={[styles.smallBtn, { backgroundColor: colors.surfaceSubtle }]}
+                >
+                  <Text style={styles.smallBtnText}>Add friend</Text>
+                </Pressable>
+              </View>
+
+              {(() => {
+                const board = [
+                  {
+                    id: '__me__',
+                    name: `${shareDisplayName.trim() || 'You'} (You)`,
+                    weekMin: stats.weekMin,
+                    streak: stats.currentStreak,
+                    avgFocusScore: personalRecords.bestFocusScore?.score ?? 100,
+                    subjects: undefined as string[] | undefined,
+                    isMe: true,
+                  },
+                  ...friends.map((f) => ({
+                    id: f.id,
+                    name: f.name,
+                    weekMin: f.weekMin,
+                    streak: f.streak,
+                    avgFocusScore: f.avgFocusScore,
+                    subjects: f.subjects,
+                    isMe: false,
+                  })),
+                ].sort((a, b) => b.weekMin - a.weekMin);
+
+                return board.map((entry, idx) => (
+                  <View key={entry.id} style={styles.historyRow}>
+                    <Text style={styles.rankBadge}>#{idx + 1}</Text>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.subjectName}>{entry.name}</Text>
+                      <Text style={styles.subHint}>
+                        {entry.weekMin}m this week · {entry.streak}d streak · {entry.avgFocusScore}%
+                        focus
+                        {entry.subjects && entry.subjects.length > 0
+                          ? ` · ${entry.subjects.join(', ')}`
+                          : ''}
+                      </Text>
+                    </View>
+                    {!entry.isMe && (
+                      <Pressable
+                        onPress={() => {
+                          deleteFriendLocal(entry.id);
+                          refreshAll();
+                        }}
+                        style={styles.iconAction}
+                      >
+                        <Ionicons name="trash-outline" size={16} color={colors.slate.secondary} />
+                      </Pressable>
+                    )}
+                  </View>
+                ));
+              })()}
+            </View>
           </>
         )}
       </ScrollView>
@@ -1461,6 +1785,184 @@ export default function FocusScreen() {
           </ScrollView>
         </SafeAreaView>
       </Modal>
+
+      {/* ── SHARE MY WEEK MODAL ── */}
+      <Modal visible={shareModalOpen} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalSafe}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>Share My Week</Text>
+            <Pressable onPress={() => setShareModalOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+            <Text style={styles.subHint}>
+              Creates a compact offline code with your display name, this week’s study minutes,
+              streak, and average focus score. Self-reported — cannot be verified.
+            </Text>
+            <View style={{ gap: 6 }}>
+              <Text style={styles.label}>Display name</Text>
+              <TextInput
+                style={styles.input}
+                value={shareDisplayName}
+                onChangeText={(txt) => {
+                  setShareDisplayName(txt);
+                  if (txt.trim()) {
+                    setGeneratedCode(
+                      buildMyWeekShareCodeLocal(
+                        txt.trim(),
+                        shareIncludeSubjects,
+                        getTodayDateStr()
+                      )
+                    );
+                  }
+                }}
+                placeholder="Your name"
+                maxLength={32}
+              />
+            </View>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Include subject names</Text>
+                <Text style={styles.subHint}>Off = weekly aggregates only</Text>
+              </View>
+              <Switch
+                value={shareIncludeSubjects}
+                onValueChange={(v) => {
+                  setShareIncludeSubjects(v);
+                  setGeneratedCode(
+                    buildMyWeekShareCodeLocal(
+                      shareDisplayName.trim() || 'Me',
+                      v,
+                      getTodayDateStr()
+                    )
+                  );
+                }}
+              />
+            </View>
+            <View style={styles.diagBox}>
+              <Text style={styles.kicker}>YOUR SHARE CODE (SELECTABLE)</Text>
+              <Text selectable style={styles.diagText}>
+                {generatedCode}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                Share.share({
+                  message: `PulseLife Weekly Study Summary (self-reported):\n${generatedCode}`,
+                }).catch(() => {});
+              }}
+              style={styles.primaryBtn}
+            >
+              <Text style={styles.primaryBtnText}>Share Code</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* ── ADD FRIEND MODAL (PASTE OR QR SCAN) ── */}
+      <Modal visible={addFriendModalOpen} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalSafe}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>Add Friend (Offline)</Text>
+            <Pressable
+              onPress={() => {
+                setQrScannerOpen(false);
+                setAddFriendModalOpen(false);
+              }}
+            >
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+            <Text style={styles.subHint}>
+              Paste a friend’s PLW1 code or scan a QR code. Numbers are self-reported and stored
+              only on this device.
+            </Text>
+
+            {qrScannerOpen ? (
+              <View style={{ gap: 10 }}>
+                <View style={styles.qrCameraWrap}>
+                  <CameraView
+                    style={{ flex: 1 }}
+                    facing="back"
+                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                    onBarcodeScanned={({ data }) => {
+                      if (!data) return;
+                      setQrScannerOpen(false);
+                      try {
+                        importFriendShareCodeLocal(data);
+                        refreshAll();
+                        setAddFriendModalOpen(false);
+                      } catch (e) {
+                        setFriendCodeInput(data);
+                        Alert.alert(
+                          'Invalid QR Code',
+                          e instanceof Error ? e.message : 'Could not parse friend code.'
+                        );
+                      }
+                    }}
+                  />
+                </View>
+                <Pressable
+                  onPress={() => setQrScannerOpen(false)}
+                  style={styles.secondaryPill}
+                >
+                  <Text style={styles.secondaryPillText}>Close Scanner</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                onPress={async () => {
+                  const granted =
+                    cameraPermission?.granted || (await requestCameraPermission()).granted;
+                  if (!granted) {
+                    Alert.alert(
+                      'Camera Permission Needed',
+                      'Allow camera access to scan a friend QR code, or paste the PLW1 code below.'
+                    );
+                    return;
+                  }
+                  setQrScannerOpen(true);
+                }}
+                style={[styles.secondaryPill, { alignSelf: 'stretch', alignItems: 'center' }]}
+              >
+                <Text style={styles.secondaryPillText}>Scan QR Code</Text>
+              </Pressable>
+            )}
+
+            <View style={{ gap: 6 }}>
+              <Text style={styles.label}>Friend code (PLW1:...)</Text>
+              <TextInput
+                style={[styles.input, { minHeight: 80, textAlignVertical: 'top' }]}
+                value={friendCodeInput}
+                onChangeText={setFriendCodeInput}
+                placeholder="PLW1:..."
+                multiline
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+            <Pressable
+              onPress={() => {
+                try {
+                  importFriendShareCodeLocal(friendCodeInput);
+                  refreshAll();
+                  setAddFriendModalOpen(false);
+                } catch (e) {
+                  Alert.alert(
+                    'Invalid Friend Code',
+                    e instanceof Error ? e.message : 'Could not parse friend code.'
+                  );
+                }
+              }}
+              style={styles.primaryBtn}
+            >
+              <Text style={styles.primaryBtnText}>Import Friend</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1545,4 +2047,26 @@ const styles = StyleSheet.create({
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: colors.border },
   swatch: { width: 28, height: 28, borderRadius: 14 },
   swatchActive: { borderWidth: 3, borderColor: colors.slate.primary },
+  windowPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: colors.surfaceSubtle },
+  windowPillActive: { backgroundColor: colors.brand.indigo },
+  windowPillText: { fontSize: 11, fontWeight: '800', color: colors.slate.primary },
+  windowPillTextActive: { color: colors.surface },
+  insightChip: { minWidth: '30%', flex: 1, backgroundColor: colors.surfaceSubtle, borderRadius: 12, padding: 10, gap: 2 },
+  insightLabel: { fontSize: 9, fontWeight: '800', color: colors.brand.indigo, letterSpacing: 0.4 },
+  insightVal: { fontSize: 16, fontWeight: '900', color: colors.slate.primary },
+  hourChartRow: { flexDirection: 'row', alignItems: 'flex-end', height: 76, gap: 2, paddingTop: 6 },
+  hourBarCol: { flex: 1, alignItems: 'center', height: '100%', justifyContent: 'flex-end' },
+  hourBarTrack: { width: '100%', height: 54, backgroundColor: colors.surfaceSubtle, borderRadius: 3, justifyContent: 'flex-end', overflow: 'hidden' },
+  hourBarFill: { width: '100%', backgroundColor: colors.brand.indigo, borderRadius: 3 },
+  hourBarLabel: { fontSize: 8, fontWeight: '700', color: colors.slate.secondary, marginTop: 2 },
+  heatmapRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  heatmapDayLabel: { width: 26, fontSize: 9, fontWeight: '700', color: colors.slate.secondary },
+  heatmapCellsRow: { flex: 1, flexDirection: 'row', gap: 2 },
+  heatmapCell: { flex: 1, height: 11, borderRadius: 2 },
+  prGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  prItem: { width: '48%', backgroundColor: colors.surfaceSubtle, borderRadius: 12, padding: 10, gap: 2 },
+  prLabel: { fontSize: 10, fontWeight: '800', color: colors.slate.secondary },
+  prValue: { fontSize: 18, fontWeight: '900', color: colors.slate.primary },
+  rankBadge: { width: 28, fontSize: 13, fontWeight: '900', color: colors.brand.indigo },
+  qrCameraWrap: { height: 240, borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' },
 });

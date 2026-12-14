@@ -4,4 +4,6 @@ export * from './workout';
 export * from './types';
 export * from './planner';
 export * from './focus';
+export * from './study-analytics';
+export * from './study-share';
 export * from './focus-away';
