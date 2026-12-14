@@ -3,8 +3,8 @@ import {
   computeSessionElapsedSeconds,
   localDateKeyFromTimestamp,
   splitSessionAcrossLocalDays,
-} from './focus.ts';
-import type { FocusSessionRecord, StudySubjectRecord } from './focus.ts';
+} from './focus';
+import type { FocusSessionRecord, StudySubjectRecord } from './focus';
 
 export interface HourBucket {
   hour: number; // 0..23

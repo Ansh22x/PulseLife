@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import Module, { createRequire } from 'node:module';
+import Module, { createRequire, register } from 'node:module';
 import test from 'node:test';
 
+const focusResolveHook = `export async function resolve(specifier, context, nextResolve) {
+  if (specifier === './focus' && context.parentURL && context.parentURL.endsWith('study-analytics.ts')) {
+    return nextResolve('./focus.ts', context);
+  }
+  return nextResolve(specifier, context);
+}`;
+register(`data:text/javascript;base64,${Buffer.from(focusResolveHook).toString('base64')}`, import.meta.url);
+
 const require = createRequire(import.meta.url);
+const studyAnalyticsMod = await import('../../../packages/domain/src/study-analytics.ts');
 const domainFocus = {
   ...require('../../../packages/domain/src/focus.ts'),
   ...require('../../../packages/domain/src/focus-away.ts'),
-  ...require('../../../packages/domain/src/study-analytics.ts'),
+  ...studyAnalyticsMod,
   ...require('../../../packages/domain/src/study-share.ts'),
 };
 
