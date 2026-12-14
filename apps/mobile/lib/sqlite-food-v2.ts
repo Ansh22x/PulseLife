@@ -228,11 +228,11 @@ export function ensureFoodV2UserSchema() {
     );
   `);
 
-  // Default: enable US/Western pack out of the box; others selectable at onboarding/settings
+  // Default: enable South Asian & US/Western packs out of the box; others selectable at onboarding/settings
   for (const meta of REGION_PACK_META) {
     db.runSync(
       `INSERT OR IGNORE INTO food_packs_enabled (pack_id, enabled) VALUES (?, ?)`,
-      [meta.id, meta.id === 'us_western' ? 1 : 0]
+      [meta.id, meta.id === 'us_western' || meta.id === 'south_asian' ? 1 : 0]
     );
   }
   userV2Initialized = true;
@@ -423,7 +423,7 @@ function scoreFoodMatch(item: FoodV2Item, tokens: string[]): number {
   return score;
 }
 
-export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
+export function searchFoodsV2Local(query: string, limit = 40, categoryFilter?: string): FoodV2Item[] {
   ensureFoodV2UserSchema();
   const q = query.trim().toLowerCase();
   const tokens = q.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
@@ -537,10 +537,15 @@ export function searchFoodsV2Local(query: string, limit = 40): FoodV2Item[] {
     }
   }
 
+  const filtered =
+    categoryFilter && categoryFilter !== 'All'
+      ? results.filter((r) => r.category.toLowerCase() === categoryFilter.toLowerCase())
+      : results;
+
   const ranked =
     tokens.length > 0
-      ? results.sort((a, b) => scoreFoodMatch(b, tokens) - scoreFoodMatch(a, tokens))
-      : results;
+      ? filtered.sort((a, b) => scoreFoodMatch(b, tokens) - scoreFoodMatch(a, tokens))
+      : filtered;
 
   return applyDecorations(ranked.slice(0, limit), overrides, favs);
 }

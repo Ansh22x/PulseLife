@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { CURATED_DISHES } from './food-data/curated-dishes.mjs';
+import { INDIAN_CUSTOM_FOODS, INDIAN_USDA_ENRICHMENTS } from './food-data/indian-foods.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -308,6 +309,9 @@ function verifyDatabase(dbPath) {
       throw new Error(`Curated region pack ${p} count ${packCounts[p]} < 20`);
     }
   }
+  if (dishes.length < 120) {
+    throw new Error(`Dishes count ${dishes.length} < 120`);
+  }
 
   db.close();
   console.log(
@@ -402,11 +406,12 @@ function buildFoodDb() {
     }
 
     seenNames.add(norm);
-    const cat = categories.get(r.food_category_id) || 'General';
-    const portions = portionsByFdc.get(r.fdc_id) || [];
+    const enrich = INDIAN_USDA_ENRICHMENTS[r.fdc_id];
+    const cat = enrich?.category || categories.get(r.food_category_id) || 'General';
+    const portions = [...(enrich?.servings || []), ...(portionsByFdc.get(r.fdc_id) || [])];
     const defaultServing = portions[0]?.grams ?? 100;
 
-    let aliases = '';
+    let aliases = enrich?.aliases || '';
     for (const [re, al] of ALIAS_RULES) {
       if (re.test(desc)) {
         aliases = aliases ? `${aliases}, ${al}` : al;
@@ -425,14 +430,41 @@ function buildFoodDb() {
       carb,
       fat,
       serving_g: defaultServing,
-      portions: portions.slice(0, 4),
+      portions: portions.slice(0, 5),
+      source: 'usda_fdc',
+      source_id: r.fdc_id,
+      confidence: 'high',
     });
   });
 
-  // Explicitly assign genuinely relevant foods to regional packs (no arbitrary bucketing)
+  // Add curated Indian foods (USDA Branded medians + computed staples)
   const curatedFoods = [];
   const usedIds = new Set();
 
+  for (const ind of INDIAN_CUSTOM_FOODS) {
+    const rec = {
+      id: ind.id,
+      fdcId: ind.id,
+      name: ind.name,
+      brand: ind.brand,
+      category: ind.category,
+      aliases: ind.aliases,
+      kcal: ind.per_100g_kcal,
+      protein: ind.per_100g_protein,
+      carb: ind.per_100g_carb,
+      fat: ind.per_100g_fat,
+      serving_g: ind.serving_g,
+      portions: ind.servings || [],
+      source: ind.source,
+      source_id: ind.source_id,
+      confidence: ind.confidence,
+    };
+    allByFdc.set(ind.id, rec);
+    curatedFoods.push({ ...rec, pack_id: ind.pack_id });
+    usedIds.add(ind.id);
+  }
+
+  // Explicitly assign genuinely relevant foods to regional packs (no arbitrary bucketing)
   for (const pack of REGION_PACKS) {
     const rules = PACK_RULES[pack];
     for (const f of allByFdc.values()) {
@@ -567,7 +599,7 @@ function buildFoodDb() {
 
   const insertFood = db.prepare(
     `INSERT INTO foods (id, name, brand, barcode, pack_id, category, aliases, per_100g_kcal, per_100g_protein, per_100g_carb, per_100g_fat, serving_g, source, source_id, confidence)
-     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'usda_fdc', ?, 'high')`
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertServing = db.prepare(
     `INSERT INTO servings (id, food_id, label, grams) VALUES (?, ?, ?, ?)`
@@ -588,7 +620,9 @@ function buildFoodDb() {
       f.carb,
       f.fat,
       f.serving_g,
-      f.fdcId
+      f.source || 'usda_fdc',
+      f.source_id || f.fdcId,
+      f.confidence || 'high'
     );
     for (const p of f.portions) {
       srvSeq += 1;

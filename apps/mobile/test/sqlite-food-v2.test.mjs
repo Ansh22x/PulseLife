@@ -222,7 +222,7 @@ test('Phase 0 audit: word-boundary aliases, no rotisserie/candy pollution, and 5
   // "dal" returns lentil/dal items first
   const dalHits = searchFoodsV2Local('dal');
   assert.ok(dalHits.length > 0);
-  assert.match(dalHits[0].name, /lentil/i);
+  assert.match(dalHits[0].name, /lentil|pigeon pea|mung|mungo|chickpea|kidney bean/i);
 
   // "curd" / "dahi" must not return candy coating
   for (const term of ['curd', 'dahi']) {
@@ -232,7 +232,7 @@ test('Phase 0 audit: word-boundary aliases, no rotisserie/candy pollution, and 5
 
   // No suffix-padded dishes
   const allDishes = libRaw.prepare(`SELECT * FROM dishes`).all();
-  assert.equal(allDishes.length, 24);
+  assert.ok(allDishes.length >= 120);
   assert.ok(allDishes.every((d) => !/Family Style|Lunch Box|Post-Workout/i.test(d.name)));
 
   // Five audited dishes are all within plausible calorie ranges
@@ -249,4 +249,40 @@ test('Phase 0 audit: word-boundary aliases, no rotisserie/candy pollution, and 5
     const kcal = Math.round((d.per_100g_kcal * d.serving_g) / 100);
     assert.ok(kcal >= minK && kcal <= maxK, `${name} kcal=${kcal} outside [${minK}, ${maxK}]`);
   }
+});
+
+test('Phase 1 Indian foods: aliases (dal, dahi, chawal, paneer, soya), category filter, and 120+ dishes', () => {
+  const userRaw = new DatabaseSync(':memory:');
+  userRaw.exec(`
+    CREATE TABLE local_foods (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      brand TEXT NOT NULL,
+      barcode TEXT,
+      per_100g_kcal REAL NOT NULL,
+      per_100g_protein REAL NOT NULL,
+      per_100g_carb REAL NOT NULL,
+      per_100g_fat REAL NOT NULL,
+      serving_g REAL NOT NULL,
+      source TEXT NOT NULL
+    );
+  `);
+  const libRaw = new DatabaseSync(LIB_DB_PATH, { readOnly: true });
+  setFoodV2DbsForTest(wrapDb(userRaw), wrapDb(libRaw));
+  ensureFoodV2UserSchema();
+
+  for (const term of ['dal', 'dahi', 'chawal', 'paneer', 'soya']) {
+    const hits = searchFoodsV2Local(term);
+    assert.ok(hits.length > 0, `Expected results for alias "${term}"`);
+  }
+
+  const paneerHits = searchFoodsV2Local('paneer');
+  assert.equal(paneerHits[0].id, 'ind_paneer_raw');
+  assert.equal(paneerHits[0].per_100g_kcal, 321);
+
+  const dalCat = searchFoodsV2Local('', 20, 'Dal');
+  assert.ok(dalCat.length > 0 && dalCat.every((f) => f.category === 'Dal'));
+
+  const allDishes = libRaw.prepare(`SELECT * FROM dishes`).all();
+  assert.ok(allDishes.length >= 120, `Expected >= 120 distinct dishes, got ${allDishes.length}`);
 });

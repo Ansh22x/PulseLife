@@ -1,9 +1,11 @@
+import { INDIAN_DISHES } from './indian-dishes.mjs';
+
 /**
  * Explicit, ingredient-referenced curated dishes for Food Library v2.
- * Every ingredient MUST reference an exact USDA fdcId (no fuzzy matching, no fallback).
+ * Every ingredient MUST reference an exact USDA fdcId (or ind_* ID from indian-foods.mjs).
  * Every dish has >= 3 ingredients, a stated cooked_yield_g, and a plausibility range.
  */
-export const CURATED_DISHES = [
+const BASE_DISHES = [
   {
     id: 'dish_spiced_chickpea_curry_rice',
     name: 'Spiced Chickpea Curry & Basmati Rice',
@@ -353,3 +355,5 @@ export const CURATED_DISHES = [
     ],
   },
 ];
+
+export const CURATED_DISHES = [...BASE_DISHES, ...INDIAN_DISHES];
