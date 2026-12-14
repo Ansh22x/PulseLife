@@ -44,6 +44,7 @@
       ],
       "expo-notifications",
       "./modules/pulselife-interruption/plugin/withPulseLifeInterruption",
+      "./modules/pulselife-appblock/plugin/withPulseLifeAppBlock",
       "expo-asset"
     ],
     "experiments": {

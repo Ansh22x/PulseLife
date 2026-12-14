@@ -22,6 +22,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import SegmentedControl from '@react-native-segmented-control/segmented-control';
 import { colors, radii } from '@pulselife/ui-tokens';
 import {
+  APP_BLOCK_PRESETS,
   buildPomodoroCycle,
   computeFocusScore,
   computeSessionElapsedSeconds,
@@ -29,6 +30,7 @@ import {
   formatAwayDuration,
   FocusSessionRecord,
   InterruptionRecord,
+  isNeverBlockPackage,
   summarizeInterruptions,
   FocusStatsSummary,
   PeakStudyAnalytics,
@@ -36,6 +38,30 @@ import {
   PomodoroPlanStep,
   StudySubjectRecord,
 } from '@pulselife/domain';
+import {
+  addBlockedAppLocal,
+  AppBlockSettingsRecord,
+  BlockedAppRecord,
+  BlockedAttemptSummary,
+  getAppBlockSettingsLocal,
+  getBlockedAttemptSummaryLocal,
+  listBlockedAppsLocal,
+  removeBlockedAppLocal,
+  setBlockDuringSessionsLocal,
+  startManualBlockLocal,
+  stopManualBlockLocal,
+} from '../../lib/sqlite-appblock';
+import {
+  drainNativeBlockedAttemptsIntoDb,
+  getAppBlockerBackend,
+  getAppBlockerCapabilities,
+  listInstalledLaunchableApps,
+  syncAppBlockerWithState,
+} from '../../lib/app-blocker';
+import type {
+  AppBlockerCapabilities,
+  InstalledLaunchableApp,
+} from '../../modules/pulselife-appblock/src';
 import { getTodayDateStr } from '../../lib/date';
 import {
   cancelScheduledNotification,
@@ -198,6 +224,22 @@ export default function FocusScreen() {
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
+  // Phase 4: App Blocking
+  const [blockedApps, setBlockedApps] = useState<BlockedAppRecord[]>(() => listBlockedAppsLocal());
+  const [blockSettings, setBlockSettings] = useState<AppBlockSettingsRecord>(() =>
+    getAppBlockSettingsLocal()
+  );
+  const [blockCaps, setBlockCaps] = useState<AppBlockerCapabilities>(() =>
+    getAppBlockerCapabilities()
+  );
+  const [blockAttempts, setBlockAttempts] = useState<BlockedAttemptSummary>(() =>
+    getBlockedAttemptSummaryLocal()
+  );
+  const [blockModalOpen, setBlockModalOpen] = useState(false);
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const [installedApps, setInstalledApps] = useState<InstalledLaunchableApp[]>([]);
+  const [appSearch, setAppSearch] = useState('');
+
   activeSessionRef.current = activeSession;
   settingsRef.current = settings;
 
@@ -216,6 +258,14 @@ export default function FocusScreen() {
     setPeakAnalytics(getPeakStudyAnalyticsLocal(peakDaysWindow, getTodayDateStr()));
     setPersonalRecords(getPersonalRecordsLocal());
     setFriends(listFriendsLocal());
+
+    const currentRunning = getActiveOrPausedFocusSessionLocal();
+    drainNativeBlockedAttemptsIntoDb(currentRunning?.id ?? null);
+    syncAppBlockerWithState(Boolean(currentRunning));
+    setBlockedApps(listBlockedAppsLocal());
+    setBlockSettings(getAppBlockSettingsLocal());
+    setBlockCaps(getAppBlockerCapabilities());
+    setBlockAttempts(getBlockedAttemptSummaryLocal());
     if (activeList.length > 0 && !activeList.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectId(activeList[0].id);
     }
@@ -427,6 +477,7 @@ export default function FocusScreen() {
     const subjName = subjects.find((s) => s.id === subjectId)?.name;
     const label = kind === 'study' && subjName ? `${subjName} Study` : 'Focus Session';
     await activateInterruptions(minutes, label);
+    syncAppBlockerWithState(true);
     refreshAll();
   };
 
@@ -466,19 +517,28 @@ export default function FocusScreen() {
     ).catch(() => {});
     const finishingId = activeSession.id;
     const elapsedAtFinish = computeSessionElapsedSeconds(activeSession, Date.now());
+    drainNativeBlockedAttemptsIntoDb(finishingId);
     finishFocusSessionLocal(finishingId, outcome);
     // Summarise AFTER finishing: finishing closes an absence that was still open.
     const awaySum = getInterruptionSummaryLocal(finishingId, settings);
+    const blkSum = getBlockedAttemptSummaryLocal(finishingId);
     setActiveSession(null);
     setFullScreenOpen(false);
     setAwayBanner(null);
     setInterruptions([]);
     await cleanupInterruptions();
-    if (outcome === 'completed' && settings.awayMode !== 'off' && awaySum.count > 0) {
-      Alert.alert(
-        'Session saved',
-        `${awaySum.count} distraction${awaySum.count === 1 ? '' : 's'} · ${formatAwayDuration(awaySum.totalAwayS)} away\nFocus score: ${computeFocusScore(elapsedAtFinish, awaySum)}%`
-      );
+    syncAppBlockerWithState(false);
+    if (outcome === 'completed' && ((settings.awayMode !== 'off' && awaySum.count > 0) || blkSum.totalCount > 0)) {
+      const lines: string[] = [];
+      if (awaySum.count > 0) {
+        lines.push(`${awaySum.count} distraction${awaySum.count === 1 ? '' : 's'} · ${formatAwayDuration(awaySum.totalAwayS)} away`);
+      }
+      if (blkSum.totalCount > 0) {
+        const topApps = blkSum.byApp.slice(0, 3).map((a) => `${a.appName} (${a.count})`).join(', ');
+        lines.push(`${blkSum.totalCount} blocked app attempt${blkSum.totalCount === 1 ? '' : 's'}: ${topApps}`);
+      }
+      lines.push(`Focus score: ${computeFocusScore(elapsedAtFinish, awaySum)}%`);
+      Alert.alert('Session saved', lines.join('\n'));
     }
     if (outcome === 'completed' && pomodoroEnabled) {
       setPomodoroStepIdx((idx) => (idx + 1) % pomodoroPlan.length);
@@ -729,6 +789,23 @@ export default function FocusScreen() {
         </Pressable>
       </View>
 
+      {/* Mid-session AccessibilityService switched off warning */}
+      {Boolean(activeSession) &&
+        blockSettings.blockDuringSessions &&
+        blockedApps.length > 0 &&
+        Platform.OS === 'android' &&
+        !blockCaps.accessibilityEnabled && (
+          <View style={styles.reconcileCard}>
+            <Text style={styles.kicker}>APP BLOCKER DISABLED MID-SESSION</Text>
+            <Text style={styles.reconcileText}>
+              Accessibility permission was turned off. Chosen apps are not currently blocked.
+            </Text>
+            <Pressable onPress={() => setDisclosureOpen(true)} style={styles.secondaryPill}>
+              <Text style={styles.secondaryPillText}>Re-enable App Blocker</Text>
+            </Pressable>
+          </View>
+        )}
+
       {/* Kill-and-Reconcile Banner */}
       {reconcileSession && (
         <View style={styles.reconcileCard}>
@@ -921,6 +998,49 @@ export default function FocusScreen() {
                 </Pressable>
               </View>
             )}
+
+            {/* App Blocking Card */}
+            <View style={styles.card}>
+              <View style={styles.rowBetween}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.kicker}>APP BLOCKING</Text>
+                  <Text style={styles.cardTitle}>
+                    {Platform.OS === 'ios'
+                      ? blockCaps.iosFamilyControlsEntitled
+                        ? 'iOS Screen Time Shield'
+                        : 'Unavailable on iOS'
+                      : blockCaps.accessibilityEnabled
+                        ? `Ready · ${blockedApps.length} app(s) selected`
+                        : 'Permission needed (Android)'}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    if (Platform.OS === 'android') {
+                      setInstalledApps(listInstalledLaunchableApps());
+                    }
+                    setBlockModalOpen(true);
+                  }}
+                  style={styles.secondaryPill}
+                >
+                  <Text style={styles.secondaryPillText}>Manage</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.subHint}>
+                {Platform.OS === 'ios'
+                  ? 'iOS blocking requires Apple Family Controls (Screen Time) entitlement (currently disabled). PulseLife does not fake app blocking.'
+                  : 'Strong friction during Focus/Study sessions or manual timed blocks. A determined user can still disable Accessibility permission in system settings.'}
+              </Text>
+              {Platform.OS === 'android' && !blockCaps.accessibilityEnabled && (
+                <Pressable
+                  onPress={() => setDisclosureOpen(true)}
+                  style={styles.primaryPill}
+                >
+                  <Ionicons name="shield-outline" size={16} color={colors.surface} />
+                  <Text style={styles.primaryPillText}>Enable App Blocker</Text>
+                </Pressable>
+              )}
+            </View>
           </>
         )}
 
@@ -1353,6 +1473,25 @@ export default function FocusScreen() {
                   </Text>
                 </View>
               </View>
+            </View>
+
+            {/* Blocked App Attempts (separate from leaving app) */}
+            <View style={styles.card}>
+              <Text style={styles.kicker}>BLOCKED APP ATTEMPTS</Text>
+              <Text style={styles.statVal}>{blockAttempts.totalCount}</Text>
+              <Text style={styles.subHint}>
+                Counted separately from leaving PulseLife.
+              </Text>
+              {blockAttempts.byApp.length > 0 && (
+                <View style={{ gap: 4, marginTop: 4 }}>
+                  {blockAttempts.byApp.slice(0, 6).map((item) => (
+                    <View key={item.packageName} style={styles.rowBetween}>
+                      <Text style={styles.subjectName}>{item.appName}</Text>
+                      <Text style={styles.subHint}>{item.count} attempt(s)</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
 
             {/* Offline Friends Comparison */}
@@ -1959,6 +2098,267 @@ export default function FocusScreen() {
               style={styles.primaryBtn}
             >
               <Text style={styles.primaryBtnText}>Import Friend</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* ── APP BLOCK LIST & CONTROLS MODAL ── */}
+      <Modal visible={blockModalOpen} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalSafe}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>App Blocking</Text>
+            <Pressable onPress={() => setBlockModalOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+            {Platform.OS === 'ios' ? (
+              <View style={styles.diagBox}>
+                <Text style={styles.kicker}>IOS SCREEN TIME</Text>
+                <Text style={styles.diagText}>
+                  {blockCaps.iosFamilyControlsEntitled
+                    ? 'Family Controls entitlement detected. ManagedSettings shield is ready.'
+                    : 'iOS app blocking is unavailable without Apple’s Family Controls (Screen Time) entitlement, which requires Apple approval. PulseLife keeps this behind a disabled feature flag and does not fake blocking.'}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <View style={styles.diagBox}>
+                  <Text style={styles.kicker}>ACCESSIBILITY SERVICE</Text>
+                  <Text style={styles.diagText}>
+                    Status: {blockCaps.accessibilityEnabled ? 'Enabled' : 'Not enabled'} · Never
+                    blocks PulseLife, SystemUI, Launcher, Phone/In-Call UI, Emergency, or Settings.
+                  </Text>
+                  {!blockCaps.accessibilityEnabled && (
+                    <Pressable onPress={() => setDisclosureOpen(true)} style={styles.primaryBtn}>
+                      <Text style={styles.primaryBtnText}>Review Disclosure & Enable</Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Block during Focus/Study sessions</Text>
+                    <Text style={styles.subHint}>
+                      {activeSession
+                        ? 'Locked while a session is active (cannot be turned off casually).'
+                        : 'Automatically blocks selected apps when a session starts.'}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={blockSettings.blockDuringSessions}
+                    disabled={Boolean(activeSession)}
+                    onValueChange={(v) => {
+                      const next = setBlockDuringSessionsLocal(v, Boolean(activeSession));
+                      setBlockSettings(next);
+                      syncAppBlockerWithState(Boolean(activeSession));
+                    }}
+                  />
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.kicker}>MANUAL TIMED BLOCK</Text>
+                  <View style={styles.rowGap}>
+                    {[15, 30, 60].map((mins) => (
+                      <Pressable
+                        key={mins}
+                        onPress={() => {
+                          startManualBlockLocal(mins);
+                          syncAppBlockerWithState(Boolean(activeSession));
+                          refreshAll();
+                        }}
+                        style={[styles.smallBtn, { backgroundColor: colors.surfaceSubtle }]}
+                      >
+                        <Text style={styles.smallBtnText}>Block {mins}m</Text>
+                      </Pressable>
+                    ))}
+                    {!activeSession && blockSettings.manualBlockUntil && (
+                      <Pressable
+                        onPress={() => {
+                          stopManualBlockLocal(false);
+                          syncAppBlockerWithState(false);
+                          refreshAll();
+                        }}
+                        style={[styles.smallBtn, { backgroundColor: '#FEE2E2' }]}
+                      >
+                        <Text style={[styles.smallBtnText, { color: '#B91C1C' }]}>Stop</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.kicker}>ONE-TAP PRESETS (INSTALLED)</Text>
+                  <Text style={styles.subHint}>
+                    Note: Blocking WhatsApp or Telegram also blocks their calling screens.
+                  </Text>
+                  <View style={styles.wrapRow}>
+                    {APP_BLOCK_PRESETS.map((preset) => {
+                      const matched = installedApps.filter((a) =>
+                        preset.packages.includes(a.packageName)
+                      );
+                      if (matched.length === 0) return null;
+                      const allSelected = matched.every((m) =>
+                        blockedApps.some((b) => b.packageName === m.packageName)
+                      );
+                      return (
+                        <Pressable
+                          key={preset.id}
+                          onPress={() => {
+                            if (activeSession) {
+                              Alert.alert('Session Active', 'Finish your session before removing blocked apps.');
+                              return;
+                            }
+                            if (preset.callingWarning && !allSelected) {
+                              Alert.alert('Calling Screen Notice', preset.callingWarning);
+                            }
+                            for (const m of matched) {
+                              if (allSelected) {
+                                removeBlockedAppLocal(m.packageName);
+                              } else {
+                                addBlockedAppLocal(m.packageName, m.appName);
+                              }
+                            }
+                            setBlockedApps(listBlockedAppsLocal());
+                            syncAppBlockerWithState(Boolean(activeSession));
+                          }}
+                          style={[
+                            styles.windowPill,
+                            allSelected && styles.windowPillActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.windowPillText,
+                              allSelected && styles.windowPillTextActive,
+                            ]}
+                          >
+                            {preset.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.kicker}>
+                    ALL LAUNCHABLE APPS ({installedApps.length})
+                  </Text>
+                  <TextInput
+                    value={appSearch}
+                    onChangeText={setAppSearch}
+                    placeholder="Search installed apps..."
+                    style={styles.input}
+                  />
+                  {installedApps.length === 0 ? (
+                    <Text style={styles.subHint}>
+                      No launchable apps returned (requires Android development build).
+                    </Text>
+                  ) : (
+                    installedApps
+                      .filter((a) => {
+                        if (isNeverBlockPackage(a.packageName)) return false;
+                        const q = appSearch.trim().toLowerCase();
+                        return !q || a.appName.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+                      })
+                      .slice(0, 40)
+                      .map((app) => {
+                        const isBlocked = blockedApps.some(
+                          (b) => b.packageName === app.packageName
+                        );
+                        return (
+                          <Pressable
+                            key={app.packageName}
+                            onPress={() => {
+                              if (activeSession && isBlocked) {
+                                Alert.alert(
+                                  'Session Active',
+                                  'Blocked apps cannot be removed mid-session.'
+                                );
+                                return;
+                              }
+                              if (isBlocked) {
+                                removeBlockedAppLocal(app.packageName);
+                              } else {
+                                addBlockedAppLocal(app.packageName, app.appName);
+                              }
+                              setBlockedApps(listBlockedAppsLocal());
+                              syncAppBlockerWithState(Boolean(activeSession));
+                            }}
+                            style={styles.historyRow}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.subjectName}>{app.appName}</Text>
+                              <Text style={styles.subHint}>{app.packageName}</Text>
+                            </View>
+                            <Ionicons
+                              name={isBlocked ? 'checkmark-circle' : 'ellipse-outline'}
+                              size={22}
+                              color={isBlocked ? colors.brand.indigo : colors.slate.secondary}
+                            />
+                          </Pressable>
+                        );
+                      })
+                  )}
+                </View>
+              </>
+            )}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* ── ACCESSIBILITY PROMINENT DISCLOSURE MODAL ── */}
+      <Modal visible={disclosureOpen} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalSafe}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.cardTitle}>App Blocker Disclosure</Text>
+            <Pressable onPress={() => setDisclosureOpen(false)}>
+              <Ionicons name="close" size={24} color={colors.slate.primary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+            <Text style={styles.cardTitle}>What PulseLife Accessibility Service reads</Text>
+            <Text style={styles.subHint}>
+              PulseLife uses Android’s AccessibilityService solely to detect when an app on your
+              Focus Block List enters the foreground during an active Focus/Study session or timed
+              block.
+            </Text>
+            <Text style={styles.label}>
+              • Only the foreground app’s package name is checked locally on your device.
+            </Text>
+            <Text style={styles.label}>
+              • Window text, keystrokes, and screen contents are NOT read, stored, or transmitted.
+            </Text>
+            <Text style={styles.label}>
+              • Only local blocked-attempt counts are stored in your device database.
+            </Text>
+            <View style={styles.diagBox}>
+              <Text style={styles.kicker}>ANDROID 13+ SIDELOADED APK HELP</Text>
+              <Text style={styles.diagText}>
+                If Android grays out Accessibility with “Restricted setting”, open App Info → tap
+                the ⋮ menu (top-right) → “Allow restricted settings”, then return to Accessibility.
+              </Text>
+              <Pressable
+                onPress={() => {
+                  suppressAwayDetectionFor(120_000);
+                  getAppBlockerBackend().openAppDetailsSettings();
+                }}
+                style={styles.secondaryPill}
+              >
+                <Text style={styles.secondaryPillText}>Open App Info (Restricted Settings)</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => {
+                setDisclosureOpen(false);
+                suppressAwayDetectionFor(120_000);
+                getAppBlockerBackend().openAccessibilitySettings();
+              }}
+              style={styles.primaryBtn}
+            >
+              <Text style={styles.primaryBtnText}>Continue to Accessibility Settings</Text>
             </Pressable>
           </ScrollView>
         </SafeAreaView>
